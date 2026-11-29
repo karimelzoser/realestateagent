@@ -1,0 +1,495 @@
+{
+  "name": "ASK 2 - Outbound templates, follow-ups, handoff alerts",
+  "nodes": [
+    {
+      "id": "every-5-min:-first-touch",
+      "name": "Every 5 min: first touch",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "get-leads-to-contact",
+      "name": "Get leads to contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.ASK_API_URL }}/api/outbound/first-touch?limit=10",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.ASK_AGENT_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        }
+      }
+    },
+    {
+      "id": "leads-list",
+      "name": "Leads list",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// One item per row, and nothing at all when the list is empty so the flow stops here.\nconst rows = $json.leads || [];\nreturn rows.map(r => ({ json: r }));"
+      }
+    },
+    {
+      "id": "send-intro-template",
+      "name": "Send intro template",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v21.0/{{ $json.phone_number_id }}/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.WHATSAPP_TOKEN }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', to: $json.to, type: 'template', template: { name: $env.ASK_FIRST_TOUCH_TEMPLATE, language: { code: $env.ASK_TEMPLATE_LANG || 'ar' }, components: [{ type: 'body', parameters: [{ type: 'text', text: $json.name || '-' }, { type: 'text', text: $json.brokerage }, { type: 'text', text: $json.agent_name || '-' }] }] } }) }}"
+      }
+    },
+    {
+      "id": "mark-first-touch-sent",
+      "name": "Mark first touch sent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1040,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.ASK_API_URL }}/api/outbound/{{ $('Leads list').item.json.id }}/sent",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.ASK_AGENT_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ kind: 'first_touch', template_name: $env.ASK_FIRST_TOUCH_TEMPLATE, wa_message_id: ($json.messages && $json.messages[0] && $json.messages[0].id) || null }) }}"
+      }
+    },
+    {
+      "id": "every-30-min:-follow-ups",
+      "name": "Every 30 min: follow-ups",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        260
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "get-quiet-leads",
+      "name": "Get quiet leads",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        260
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.ASK_API_URL }}/api/outbound/followups?limit=10",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.ASK_AGENT_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        }
+      }
+    },
+    {
+      "id": "quiet-leads-list",
+      "name": "Quiet leads list",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        260
+      ],
+      "parameters": {
+        "jsCode": "// One item per row, and nothing at all when the list is empty so the flow stops here.\nconst rows = $json.leads || [];\nreturn rows.map(r => ({ json: r }));"
+      }
+    },
+    {
+      "id": "send-follow-up-template",
+      "name": "Send follow-up template",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        780,
+        260
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v21.0/{{ $json.phone_number_id }}/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.WHATSAPP_TOKEN }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', to: $json.to, type: 'template', template: { name: $env.ASK_FOLLOWUP_TEMPLATE, language: { code: $env.ASK_TEMPLATE_LANG || 'ar' }, components: [{ type: 'body', parameters: [{ type: 'text', text: $json.name || '-' }, { type: 'text', text: $json.brokerage }] }] } }) }}"
+      }
+    },
+    {
+      "id": "mark-follow-up-sent",
+      "name": "Mark follow-up sent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1040,
+        260
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.ASK_API_URL }}/api/outbound/{{ $('Quiet leads list').item.json.id }}/sent",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.ASK_AGENT_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ kind: 'followup', template_name: $env.ASK_FOLLOWUP_TEMPLATE, wa_message_id: ($json.messages && $json.messages[0] && $json.messages[0].id) || null }) }}"
+      }
+    },
+    {
+      "id": "every-2-min:-handoff-alerts",
+      "name": "Every 2 min: handoff alerts",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        520
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "get-new-handoffs",
+      "name": "Get new handoffs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        520
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.ASK_API_URL }}/api/handoffs/pending",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.ASK_AGENT_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        }
+      }
+    },
+    {
+      "id": "handoffs-list",
+      "name": "Handoffs list",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        520
+      ],
+      "parameters": {
+        "jsCode": "// One item per row, and nothing at all when the list is empty so the flow stops here.\nconst rows = $json.handoffs || [];\nreturn rows.map(r => ({ json: r }));"
+      }
+    },
+    {
+      "id": "ping-consultant",
+      "name": "Ping consultant",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        780,
+        520
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v21.0/{{ $json.phone_number_id }}/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.WHATSAPP_TOKEN }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', to: $json.to, type: 'template', template: { name: $env.ASK_HANDOFF_TEMPLATE, language: { code: $env.ASK_TEMPLATE_LANG || 'ar' }, components: [{ type: 'body', parameters: [{ type: 'text', text: $json.name || $json.phone_e164 }, { type: 'text', text: $json.phone_e164 }, { type: 'text', text: String($json.summary).replace(/\\s+/g, ' ').slice(0, 900) }] }] } }) }}"
+      }
+    },
+    {
+      "id": "mark-handoff-notified",
+      "name": "Mark handoff notified",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1040,
+        520
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.ASK_API_URL }}/api/handoffs/{{ $('Handoffs list').item.json.id }}/notified",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.ASK_AGENT_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({}) }}"
+      }
+    }
+  ],
+  "connections": {
+    "Every 5 min: first touch": {
+      "main": [
+        [
+          {
+            "node": "Get leads to contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get leads to contact": {
+      "main": [
+        [
+          {
+            "node": "Leads list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leads list": {
+      "main": [
+        [
+          {
+            "node": "Send intro template",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send intro template": {
+      "main": [
+        [
+          {
+            "node": "Mark first touch sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 30 min: follow-ups": {
+      "main": [
+        [
+          {
+            "node": "Get quiet leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get quiet leads": {
+      "main": [
+        [
+          {
+            "node": "Quiet leads list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Quiet leads list": {
+      "main": [
+        [
+          {
+            "node": "Send follow-up template",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send follow-up template": {
+      "main": [
+        [
+          {
+            "node": "Mark follow-up sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 2 min: handoff alerts": {
+      "main": [
+        [
+          {
+            "node": "Get new handoffs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get new handoffs": {
+      "main": [
+        [
+          {
+            "node": "Handoffs list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handoffs list": {
+      "main": [
+        [
+          {
+            "node": "Ping consultant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ping consultant": {
+      "main": [
+        [
+          {
+            "node": "Mark handoff notified",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "pinData": {}
+}

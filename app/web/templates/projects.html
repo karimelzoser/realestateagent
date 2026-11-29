@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% block body %}
+<h1>Projects</h1>
+<div class="card"><form class="grid" method="post" action="/b/{{ t.id }}/projects">
+<label>Developer<select name="developer_id" required>{% for d in developers %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}</select></label>
+<label>Project name<input name="name" required></label><label>Area<input name="area" placeholder="New Cairo"></label><label>City<input name="city"></label>
+<label>Delivery date<input name="delivery_date" type="date"></label><label>Description<input name="description"></label>
+<button {{ 'disabled' if not developers }}>Save project</button></form>{% if not developers %}<p class="muted">Add a developer first.</p>{% endif %}</div>
+<div class="scroll"><table><tr><th>Developer</th><th>Project</th><th>Area</th><th>Delivery</th><th>Units</th><th></th></tr>
+{% for p in items %}<tr><td>{{ p.developer }}</td><td>{{ p.name }}</td><td>{{ p.area or '' }}</td><td>{{ p.delivery_date or '' }}</td><td>{{ p.units }}</td>
+<td><form method="post" action="/b/{{ t.id }}/projects/{{ p.id }}/delete" onsubmit="return confirm('Delete this project with its units and plans?')"><button class="ghost">Delete</button></form></td></tr>
+{% else %}<tr><td colspan="6" class="muted">No projects yet.</td></tr>{% endfor %}</table></div>
+{% endblock %}

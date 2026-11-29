@@ -1,0 +1,11 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}ASK admin{% endblock %}</title><link rel="stylesheet" href="/static/style.css"></head><body>
+<header><a class="logo" href="/">ASK sales agent</a>{% if t %}<span class="muted">/</span><a href="/b/{{ t.id }}">{{ t.name }}</a>{% endif %}</header>
+<main>
+{% if request.query_params.get('msg') %}<div class="msg">{{ request.query_params.get('msg') }}</div>{% endif %}
+{% if request.query_params.get('err') %}<div class="msg err">{{ request.query_params.get('err') }}</div>{% endif %}
+{% if t %}<nav class="tabs">
+{% for key,label in [('overview','Overview'),('developers','Developers'),('projects','Projects'),('units','Units'),('plans','Payment plans'),('import','CSV import'),('knowledge','Knowledge'),('leads','Leads')] %}
+<a class="{{ 'on' if tab==key }}" href="/b/{{ t.id }}{{ '' if key=='overview' else '/'+key }}">{{ label }}</a>{% endfor %}</nav>{% endif %}
+{% block body %}{% endblock %}
+</main></body></html>

@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% block body %}
+<h1>Units</h1>
+<div class="card"><form class="grid" method="post" action="/b/{{ t.id }}/units">
+<label>Project<select name="project_id" required>{% for p in projects %}<option value="{{ p.id }}">{{ p.developer }} / {{ p.name }}</option>{% endfor %}</select></label>
+<label>Unit code<input name="unit_code" required></label><label>Type<input name="type" placeholder="apartment"></label>
+<label>Bedrooms<input name="bedrooms" type="number" min="0"></label><label>Area m2<input name="bua_m2" type="number" step="0.01"></label>
+<label>Floor<input name="floor" type="number"></label><label>Finishing<input name="finishing" placeholder="fully finished"></label>
+<label>Price (EGP)<input name="list_price_egp" type="number" min="1"></label>
+<label>Status<select name="status"><option>available</option><option>reserved</option><option>sold</option></select></label>
+<button {{ 'disabled' if not projects }}>Save unit</button></form>{% if not projects %}<p class="muted">Add a project first.</p>{% endif %}</div>
+<form method="get" style="margin-bottom:10px"><label style="flex-direction:row;align-items:center;gap:8px">Filter
+<select name="project" onchange="this.form.submit()"><option value="">All projects</option>{% for p in projects %}<option value="{{ p.id }}" {{ 'selected' if selected==p.id|string }}>{{ p.developer }} / {{ p.name }}</option>{% endfor %}</select></label></form>
+<div class="scroll"><table><tr><th>Project</th><th>Code</th><th>Type</th><th>Bed</th><th>m2</th><th>Price EGP</th><th>Price date</th><th>Status</th><th></th></tr>
+{% for u in items %}<tr><td>{{ u.developer }} / {{ u.project }}</td><td>{{ u.unit_code }}</td><td>{{ u.type or '' }}</td><td>{{ u.bedrooms if u.bedrooms is not none else '' }}</td>
+<td>{{ u.bua_m2|int if u.bua_m2 else '' }}</td><td>{{ '{:,}'.format(u.list_price_egp|int) if u.list_price_egp else '' }}</td><td>{{ u.price_as_of.date() }}</td>
+<td><form method="post" action="/b/{{ t.id }}/units/{{ u.id }}/status" style="display:flex;gap:4px">
+<select name="status">{% for s in ['available','reserved','sold'] %}<option {{ 'selected' if u.status==s }}>{{ s }}</option>{% endfor %}</select>
+<input name="list_price_egp" placeholder="new price" style="width:100px"><button>Set</button></form></td>
+<td><form method="post" action="/b/{{ t.id }}/units/{{ u.id }}/delete" onsubmit="return confirm('Delete this unit?')"><button class="ghost">Delete</button></form></td></tr>
+{% else %}<tr><td colspan="9" class="muted">No units yet.</td></tr>{% endfor %}</table></div>
+<p class="muted">Changing a price sets the price date to now. The agent will not quote a price older than 48 hours without saying it needs confirming.</p>
+{% endblock %}

@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% block body %}
+<h1>Knowledge base</h1>
+<p class="muted">Descriptive text only: amenities, location, FAQs, policies. Prices, availability and payment plans come from the tables, never from this text.</p>
+<div class="card"><form method="post" action="/b/{{ t.id }}/knowledge" enctype="multipart/form-data">
+<div class="grid"><label>Title<input name="title" required></label><label>Type<select name="kind"><option>faq</option><option>brochure</option><option>policy</option><option>notes</option></select></label>
+<label>Project (optional)<select name="project_id"><option value="">Whole brokerage</option>{% for p in projects %}<option value="{{ p.id }}">{{ p.developer }} / {{ p.name }}</option>{% endfor %}</select></label>
+<label>Or upload .txt / .md<input type="file" name="file" accept=".txt,.md"></label></div>
+<label style="margin-top:10px">Paste text<textarea name="text" dir="auto"></textarea></label><p><button>Ingest</button></p></form></div>
+<table><tr><th>Title</th><th>Type</th><th>Project</th><th>Chunks</th><th></th></tr>
+{% for d in docs %}<tr><td>{{ d.title }}</td><td>{{ d.kind }}</td><td>{{ d.project or 'all' }}</td><td>{{ d.chunks }}</td>
+<td><form method="post" action="/b/{{ t.id }}/knowledge/{{ d.id }}/delete"><button class="ghost">Delete</button></form></td></tr>
+{% else %}<tr><td colspan="5" class="muted">Nothing ingested yet.</td></tr>{% endfor %}</table>
+<h2>Test retrieval</h2><form method="post" action="/b/{{ t.id }}/knowledge/test" class="grid"><label>Question<input name="q" value="{{ q }}" dir="auto" required></label><button>Search</button></form>
+{% if hits is not none %}{% for h in hits %}<div class="card" dir="auto"><span class="pill">{{ h.score }}</span> <b>{{ h.source }}</b><p>{{ h.text }}</p></div>
+{% else %}<p class="muted">No chunks yet.</p>{% endfor %}{% endif %}
+{% endblock %}

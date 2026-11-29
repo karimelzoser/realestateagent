@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block body %}
+<h1>{{ lead.name or lead.phone_e164 }} <span class="pill">{{ lead.stage }}</span></h1>
+<p class="muted">{{ lead.phone_e164 }} &middot; score {{ lead.score }} &middot; purpose {{ lead.purpose or '?' }} &middot; areas {{ lead.areas|join(', ') or '?' }} &middot; payment {{ lead.payment_mode or '?' }} &middot; timeline {{ lead.timeline or '?' }}</p>
+<form method="post" action="/b/{{ t.id }}/leads/{{ lead.id }}/owner">
+{% if lead.human_owned %}<input type="hidden" name="human_owned" value="0"><button>Hand back to the agent</button>{% else %}<input type="hidden" name="human_owned" value="1"><button>I took over (silence the agent)</button>{% endif %}</form>
+{% for h in handoffs %}<div class="card"><b>Handoff:</b> {{ h.reason }}<p style="white-space:pre-wrap" dir="auto">{{ h.summary }}</p></div>{% endfor %}
+<h2>Conversation</h2>
+{% for m in msgs %}<div class="bubble {{ m.direction }}" dir="auto">{{ m.body }}<div class="muted" style="font-size:12px">{{ m.created_at.strftime('%Y-%m-%d %H:%M') }}</div></div>{% else %}<p class="muted">No messages yet.</p>{% endfor %}
+<h2>Consent</h2><table><tr><th>Channel</th><th>Basis</th><th>Evidence</th><th>Given</th><th>Withdrawn</th></tr>
+{% for c in consents %}<tr><td>{{ c.channel }}</td><td>{{ c.basis }}</td><td>{{ c.evidence_ref or '' }}</td><td>{{ c.given_at.date() }}</td><td>{{ c.withdrawn_at.date() if c.withdrawn_at else '' }}</td></tr>{% endfor %}</table>
+{% endblock %}

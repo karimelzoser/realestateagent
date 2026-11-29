@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% block body %}
+<h1>CSV import</h1>
+<p class="muted">Import in this order: developers, projects, units, payment plans. Re-importing a file updates existing rows. If any row has an error, nothing is saved.</p>
+{% if result %}<div class="msg {{ 'err' if result.errors }}">
+{% if result.errors %}<b>Nothing imported ({{ result.kind }}).</b><ul>{% for e in result.errors[:30] %}<li>{{ e }}</li>{% endfor %}</ul>{% else %}Imported {{ result.kind }}: {{ result.inserted }} new, {{ result.updated }} updated.{% endif %}</div>{% endif %}
+{% for kind, cols in formats.items() %}<div class="card"><h2 style="margin-top:0">{{ kind|replace('_',' ')|capitalize }}</h2>
+<p class="muted">Columns: {{ cols|join(', ') }} &middot; <a href="/templates/{{ kind }}.csv">download template</a></p>
+<form method="post" action="/b/{{ t.id }}/import/{{ kind }}" enctype="multipart/form-data"><input type="file" name="file" accept=".csv" required> <button>Import</button></form></div>{% endfor %}
+{% endblock %}

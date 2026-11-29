@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% block body %}
+<h1>{{ t.name }}</h1>
+<div class="stats"><div><b>{{ counts.d }}</b>developers</div><div><b>{{ counts.p }}</b>projects</div><div><b>{{ counts.u }}</b>units</div>
+<div><b>{{ counts.pp }}</b>payment plans</div><div><b>{{ counts.doc }}</b>documents</div><div><b>{{ counts.l }}</b>leads</div></div>
+<h2>Start here</h2><p class="muted">1. Add developers. 2. Add projects under each developer. 3. Add units and payment plans (or import CSVs). 4. Paste brochures and FAQs under Knowledge. 5. Set the WhatsApp number ID below.</p>
+<h2>Settings</h2><div class="card"><form class="grid" method="post" action="/b/{{ t.id }}/settings">
+<label>Agent name<input name="agent_name" value="{{ t.agent_name }}"></label>
+<label>WhatsApp phone number ID<input name="wa_phone_number_id" value="{{ t.wa_phone_number_id or '' }}"></label>
+<label>Consultant WhatsApp (+20...)<input name="handoff_phone" value="{{ t.handoff_phone or '' }}"></label>
+<label>Hand off above (EGP)<input name="handoff_value_egp" type="number" value="{{ t.handoff_value_egp|int }}"></label>
+<button>Save</button></form></div>
+{% endblock %}

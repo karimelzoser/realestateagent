@@ -1,0 +1,200 @@
+{
+  "name": "ASK 1 - WhatsApp inbound to agent reply",
+  "nodes": [
+    {
+      "id": "wa-verify",
+      "name": "WhatsApp verify (GET)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "ask-wa-verify",
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "ask-whatsapp",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "wa-challenge",
+      "name": "Answer Meta challenge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.query['hub.verify_token'] === $env.WHATSAPP_VERIFY_TOKEN ? $json.query['hub.challenge'] : 'forbidden' }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "wa-inbound",
+      "name": "WhatsApp inbound (POST)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        260
+      ],
+      "webhookId": "ask-wa-inbound",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ask-whatsapp",
+        "responseMode": "onReceived",
+        "options": {}
+      }
+    },
+    {
+      "id": "extract-text-messages",
+      "name": "Extract text messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        260
+      ],
+      "parameters": {
+        "jsCode": "// Meta sends statuses too. Keep only inbound text, button and list replies.\nconst body = $json.body || {};\nconst out = [];\nfor (const entry of body.entry || []) {\n  for (const ch of entry.changes || []) {\n    const v = ch.value || {};\n    const pnid = v.metadata && v.metadata.phone_number_id;\n    const names = {};\n    for (const c of v.contacts || []) names[c.wa_id] = c.profile && c.profile.name;\n    for (const m of v.messages || []) {\n      let text = null;\n      if (m.type === 'text') text = m.text && m.text.body;\n      else if (m.type === 'button') text = m.button && m.button.text;\n      else if (m.type === 'interactive') text = ((m.interactive && (m.interactive.button_reply || m.interactive.list_reply)) || {}).title;\n      if (!text || !pnid) continue;  // images, voice notes etc. are not handled in this version\n      out.push({ json: { phone_number_id: pnid, from_phone: m.from, text, message_id: m.id, name: names[m.from] || null } });\n    }\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "ask-the-agent",
+      "name": "Ask the agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        520,
+        260
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.ASK_API_URL }}/api/inbound",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.ASK_AGENT_API_KEY }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ phone_number_id: $json.phone_number_id, from_phone: $json.from_phone, text: $json.text, message_id: $json.message_id, name: $json.name }) }}"
+      }
+    },
+    {
+      "id": "only-if-there-is-a-reply",
+      "name": "Only if there is a reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        780,
+        260
+      ],
+      "parameters": {
+        "jsCode": "// status is silent_human, silent_opted_out, duplicate or no_model when the agent must say nothing.\nreturn $input.all().filter(i => i.json.reply && i.json.status === 'replied');"
+      }
+    },
+    {
+      "id": "send-whatsapp-reply",
+      "name": "Send WhatsApp reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1040,
+        260
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v21.0/{{ $json.phone_number_id }}/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.WHATSAPP_TOKEN }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', to: $json.to, type: 'text', text: { body: $json.reply } }) }}"
+      }
+    }
+  ],
+  "connections": {
+    "WhatsApp verify (GET)": {
+      "main": [
+        [
+          {
+            "node": "Answer Meta challenge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp inbound (POST)": {
+      "main": [
+        [
+          {
+            "node": "Extract text messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract text messages": {
+      "main": [
+        [
+          {
+            "node": "Ask the agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask the agent": {
+      "main": [
+        [
+          {
+            "node": "Only if there is a reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Only if there is a reply": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "pinData": {}
+}

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Brokerage companies</h1>
+<div class="card"><form class="grid" method="post" action="/brokerages">
+<label>Brokerage name<input name="name" required></label>
+<label>Agent name<input name="agent_name" value="Sara"></label>
+<label>WhatsApp phone number ID (Meta)<input name="wa_phone_number_id" placeholder="optional now"></label>
+<label>Consultant WhatsApp (+20...)<input name="handoff_phone" placeholder="optional now"></label>
+<button>Add brokerage</button></form></div>
+<table><tr><th>Name</th><th>Units</th><th>Leads</th><th>WhatsApp ID</th></tr>
+{% for x in tenants %}<tr><td><a href="/b/{{ x.id }}">{{ x.name }}</a></td><td>{{ x.units }}</td><td>{{ x.leads }}</td><td>{{ x.wa_phone_number_id or '-' }}</td></tr>
+{% else %}<tr><td colspan="4" class="muted">No brokerages yet. Add the first one above.</td></tr>{% endfor %}</table>
+{% endblock %}

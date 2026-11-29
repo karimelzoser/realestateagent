@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block body %}
+<h1>Leads</h1>
+<div class="card"><form class="grid" method="post" action="/b/{{ t.id }}/leads">
+<label>Phone (+20...)<input name="phone" required></label><label>Name<input name="name"></label>
+<label>Source<select name="source"><option>manual</option><option>meta_ad</option><option>portal</option><option>web</option><option>csv</option><option>referral</option></select></label>
+<label>Consent basis (required)<input name="consent_basis" required placeholder="filled Meta lead form"></label>
+<label>Evidence (form ID, link)<input name="consent_evidence"></label><button>Add lead</button></form>
+<p class="muted">No consent record, no first message. The agent only writes first to leads added here with a consent basis.</p></div>
+<p><a class="btn" href="/b/{{ t.id }}/leads.csv">Export CSV</a>
+{% for s in ['new','contacted','engaged','qualified','visit_booked','handed_off','dormant','opted_out'] %} <a href="?stage={{ s }}" class="pill">{{ s }}</a>{% endfor %} <a href="?" class="pill">all</a></p>
+<div class="scroll"><table><tr><th>Name</th><th>Phone</th><th>Stage</th><th>Score</th><th>Budget EGP</th><th>Source</th><th>Owner</th></tr>
+{% for l in items %}<tr><td><a href="/b/{{ t.id }}/leads/{{ l.id }}">{{ l.name or '(no name)' }}</a></td><td>{{ l.phone_e164 }}</td><td>{{ l.stage }}</td><td>{{ l.score }}</td>
+<td>{{ '{:,}'.format(l.budget_egp_max|int) if l.budget_egp_max else '' }}</td><td>{{ l.source }}</td><td>{{ 'consultant' if l.human_owned else 'agent' }}</td></tr>
+{% else %}<tr><td colspan="7" class="muted">No leads.</td></tr>{% endfor %}</table></div>
+{% endblock %}
