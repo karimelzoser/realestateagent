@@ -1,0 +1,139 @@
+project,code,type,bedrooms,size_sqm,price_egp,price_date,status
+Nile Garden Residences,NGR-A-201,studio,,48,4385000,2026-11-30,available
+Nile Garden Residences,NGR-B-402,studio,,48,4515000,2026-11-30,available
+Nile Garden Residences,NGR-A-403,studio,,52,4890000,2026-11-30,reserved
+Nile Garden Residences,NGR-B-604,studio,,52,5030000,2026-11-30,available
+Nile Garden Residences,NGR-A-105,apartment,1,72,6550000,2026-11-30,sold
+Nile Garden Residences,NGR-B-306,apartment,1,72,6750000,2026-11-30,available
+Nile Garden Residences,NGR-A-307,apartment,1,78,7310000,2026-11-30,available
+Nile Garden Residences,NGR-B-508,apartment,1,78,7525000,2026-11-30,available
+Nile Garden Residences,NGR-A-509,apartment,1,85,8200000,2026-11-30,available
+Nile Garden Residences,NGR-B-210,apartment,1,85,7850000,2026-11-30,reserved
+Nile Garden Residences,NGR-A-211,apartment,2,108,10195000,2026-11-30,available
+Nile Garden Residences,NGR-B-412,apartment,2,108,10495000,2026-11-30,available
+Nile Garden Residences,NGR-A-413,apartment,2,118,11470000,2026-11-30,available
+Nile Garden Residences,NGR-B-614,apartment,2,118,11795000,2026-11-30,available
+Nile Garden Residences,NGR-A-115,apartment,2,128,11905000,2026-11-30,available
+Nile Garden Residences,NGR-B-316,apartment,2,128,12260000,2026-11-30,sold
+Nile Garden Residences,NGR-A-317,apartment,3,145,14040000,2026-11-30,reserved
+Nile Garden Residences,NGR-B-518,apartment,3,145,14450000,2026-11-30,available
+Nile Garden Residences,NGR-A-519,apartment,3,158,15745000,2026-11-30,available
+Nile Garden Residences,NGR-B-220,apartment,3,158,15075000,2026-11-30,available
+Nile Garden Residences,NGR-A-221,apartment,3,165,15745000,2026-11-30,available
+Nile Garden Residences,NGR-B-422,apartment,3,165,16210000,2026-11-30,available
+Nile Garden Residences,NGR-A-423,retail,,45,7290000,2026-11-30,available
+Nile Garden Residences,NGR-B-624,retail,,45,7500000,2026-11-30,reserved
+Nile Garden Residences,NGR-A-125,retail,,62,9610000,2026-11-30,available
+Nile Garden Residences,NGR-B-326,retail,,62,9900000,2026-11-30,available
+Nile Garden Residences,NGR-A-327,retail,,70,11175000,2026-11-30,sold
+Nile Garden Residences,NGR-B-528,retail,,70,11500000,2026-11-30,available
+Almanar Residence,ALR-A-201,apartment,2,105,8525000,2026-11-30,available
+Almanar Residence,ALR-B-402,apartment,2,105,8780000,2026-11-30,available
+Almanar Residence,ALR-A-403,apartment,2,112,9365000,2026-11-30,reserved
+Almanar Residence,ALR-B-604,apartment,2,112,9630000,2026-11-30,available
+Almanar Residence,ALR-A-105,apartment,2,120,9600000,2026-11-30,sold
+Almanar Residence,ALR-B-306,apartment,2,120,9890000,2026-11-30,available
+Almanar Residence,ALR-A-307,apartment,3,140,11825000,2026-11-30,available
+Almanar Residence,ALR-B-508,apartment,3,140,12170000,2026-11-30,available
+Almanar Residence,ALR-A-509,apartment,3,150,13040000,2026-11-30,available
+Almanar Residence,ALR-B-210,apartment,3,150,12485000,2026-11-30,reserved
+Almanar Residence,ALR-A-211,apartment,3,158,13150000,2026-11-30,available
+Almanar Residence,ALR-B-412,apartment,3,158,13540000,2026-11-30,available
+Almanar Residence,ALR-A-413,duplex,4,195,16915000,2026-11-30,available
+Almanar Residence,ALR-B-614,duplex,4,195,17400000,2026-11-30,available
+Almanar Residence,ALR-A-115,duplex,4,208,17265000,2026-11-30,available
+Almanar Residence,ALR-B-316,duplex,4,208,17780000,2026-11-30,sold
+Almanar Residence,ALR-A-317,duplex,4,215,18380000,2026-11-30,reserved
+Almanar Residence,ALR-B-518,duplex,4,215,18915000,2026-11-30,available
+Delta Stone Business Park,DSB-A-201,office,,62,6420000,2026-11-30,available
+Delta Stone Business Park,DSB-B-402,office,,62,6610000,2026-11-30,available
+Delta Stone Business Park,DSB-A-403,office,,78,8315000,2026-11-30,reserved
+Delta Stone Business Park,DSB-B-604,office,,78,8555000,2026-11-30,available
+Delta Stone Business Park,DSB-A-105,office,,95,9690000,2026-11-30,sold
+Delta Stone Business Park,DSB-B-306,office,,95,9980000,2026-11-30,available
+Delta Stone Business Park,DSB-A-307,office,,115,12080000,2026-11-30,available
+Delta Stone Business Park,DSB-B-508,office,,115,12435000,2026-11-30,available
+Delta Stone Business Park,DSB-A-509,clinic,,55,6295000,2026-11-30,available
+Delta Stone Business Park,DSB-B-210,clinic,,55,6030000,2026-11-30,reserved
+Delta Stone Business Park,DSB-A-211,clinic,,70,7675000,2026-11-30,available
+Delta Stone Business Park,DSB-B-412,clinic,,70,7900000,2026-11-30,available
+Delta Stone Business Park,DSB-A-413,clinic,,85,9595000,2026-11-30,available
+Delta Stone Business Park,DSB-B-614,clinic,,85,9870000,2026-11-30,available
+Delta Stone Business Park,DSB-A-115,retail,,45,7200000,2026-11-30,available
+Delta Stone Business Park,DSB-B-316,retail,,45,7415000,2026-11-30,sold
+Delta Stone Business Park,DSB-A-317,retail,,65,10710000,2026-11-30,reserved
+Delta Stone Business Park,DSB-B-518,retail,,65,11025000,2026-11-30,available
+Delta Stone Business Park,DSB-A-519,retail,,95,16110000,2026-11-30,available
+Delta Stone Business Park,DSB-B-220,retail,,95,15430000,2026-11-30,available
+Zahra Park,ZHP-A-201,apartment,2,112,10915000,2026-11-30,available
+Zahra Park,ZHP-B-402,apartment,2,112,11235000,2026-11-30,available
+Zahra Park,ZHP-A-403,apartment,2,120,12040000,2026-11-30,reserved
+Zahra Park,ZHP-B-604,apartment,2,120,12385000,2026-11-30,available
+Zahra Park,ZHP-A-105,apartment,2,130,12480000,2026-11-30,sold
+Zahra Park,ZHP-B-306,apartment,2,130,12855000,2026-11-30,available
+Zahra Park,ZHP-A-307,apartment,3,150,15140000,2026-11-30,available
+Zahra Park,ZHP-B-508,apartment,3,150,15580000,2026-11-30,available
+Zahra Park,ZHP-A-509,apartment,3,162,16830000,2026-11-30,available
+Zahra Park,ZHP-B-210,apartment,3,162,16115000,2026-11-30,reserved
+Zahra Park,ZHP-A-211,apartment,3,172,17110000,2026-11-30,available
+Zahra Park,ZHP-B-412,apartment,3,172,17615000,2026-11-30,available
+Zahra Park,ZHP-A-413,duplex,4,205,21210000,2026-11-30,available
+Zahra Park,ZHP-B-614,duplex,4,205,21815000,2026-11-30,available
+Zahra Park,ZHP-A-115,duplex,4,218,21580000,2026-11-30,available
+Zahra Park,ZHP-B-316,duplex,4,218,22230000,2026-11-30,sold
+Zahra Park,ZHP-A-317,duplex,4,230,23455000,2026-11-30,reserved
+Zahra Park,ZHP-B-518,duplex,4,230,24135000,2026-11-30,available
+Zahra Park,ZHP-A-519,penthouse,3,185,19610000,2026-11-30,available
+Zahra Park,ZHP-B-220,penthouse,3,185,18780000,2026-11-30,available
+Zahra Park,ZHP-A-221,penthouse,3,198,20095000,2026-11-30,available
+Zahra Park,ZHP-B-422,penthouse,3,198,20690000,2026-11-30,available
+Zahra Park,ZHP-A-423,penthouse,3,210,21945000,2026-11-30,available
+Zahra Park,ZHP-B-624,penthouse,3,210,22575000,2026-11-30,reserved
+Zahra One,ZHO-A-201,apartment,1,78,9185000,2026-11-30,available
+Zahra One,ZHO-B-402,apartment,1,78,9455000,2026-11-30,available
+Zahra One,ZHO-A-403,apartment,1,84,10180000,2026-11-30,reserved
+Zahra One,ZHO-B-604,apartment,1,84,10475000,2026-11-30,available
+Zahra One,ZHO-A-105,apartment,1,88,10210000,2026-11-30,sold
+Zahra One,ZHO-B-306,apartment,1,88,10515000,2026-11-30,available
+Zahra One,ZHO-A-307,apartment,2,115,13975000,2026-11-30,available
+Zahra One,ZHO-B-508,apartment,2,115,14385000,2026-11-30,available
+Zahra One,ZHO-A-509,apartment,2,124,15510000,2026-11-30,available
+Zahra One,ZHO-B-210,apartment,2,124,14850000,2026-11-30,reserved
+Zahra One,ZHO-A-211,apartment,2,132,15810000,2026-11-30,available
+Zahra One,ZHO-B-412,apartment,2,132,16275000,2026-11-30,available
+Zahra One,ZHO-A-413,apartment,3,155,19435000,2026-11-30,available
+Zahra One,ZHO-B-614,apartment,3,155,19995000,2026-11-30,available
+Zahra One,ZHO-A-115,apartment,3,163,19560000,2026-11-30,available
+Zahra One,ZHO-B-316,apartment,3,163,20145000,2026-11-30,sold
+Zahra One,ZHO-A-317,apartment,3,170,21010000,2026-11-30,reserved
+Zahra One,ZHO-B-518,apartment,3,170,21625000,2026-11-30,available
+Westline Gardens,WLG-A-201,apartment,2,105,8100000,2026-11-30,available
+Westline Gardens,WLG-B-402,apartment,2,105,8340000,2026-11-30,available
+Westline Gardens,WLG-A-403,apartment,2,115,9135000,2026-11-30,reserved
+Westline Gardens,WLG-B-604,apartment,2,115,9395000,2026-11-30,available
+Westline Gardens,WLG-A-105,apartment,2,125,9500000,2026-11-30,sold
+Westline Gardens,WLG-B-306,apartment,2,125,9785000,2026-11-30,available
+Westline Gardens,WLG-A-307,apartment,3,140,11250000,2026-11-30,available
+Westline Gardens,WLG-B-508,apartment,3,140,11575000,2026-11-30,available
+Westline Gardens,WLG-A-509,apartment,3,150,12400000,2026-11-30,available
+Westline Gardens,WLG-B-210,apartment,3,150,11875000,2026-11-30,reserved
+Westline Gardens,WLG-A-211,apartment,3,160,12665000,2026-11-30,available
+Westline Gardens,WLG-B-412,apartment,3,160,13040000,2026-11-30,available
+Westline Gardens,WLG-A-413,townhouse,3,190,19855000,2026-11-30,available
+Westline Gardens,WLG-B-614,townhouse,3,190,20425000,2026-11-30,available
+Westline Gardens,WLG-A-115,townhouse,3,202,20200000,2026-11-30,available
+Westline Gardens,WLG-B-316,townhouse,3,202,20805000,2026-11-30,sold
+Westline Gardens,WLG-A-317,townhouse,3,215,22145000,2026-11-30,reserved
+Westline Gardens,WLG-B-518,townhouse,3,215,22790000,2026-11-30,available
+Westline Gardens,WLG-A-519,twinhouse,4,250,29150000,2026-11-30,available
+Westline Gardens,WLG-B-220,twinhouse,4,250,27910000,2026-11-30,available
+Westline Gardens,WLG-A-221,twinhouse,4,262,29250000,2026-11-30,available
+Westline Gardens,WLG-B-422,twinhouse,4,262,30115000,2026-11-30,available
+Westline Gardens,WLG-A-423,twinhouse,4,275,31610000,2026-11-30,available
+Westline Gardens,WLG-B-624,twinhouse,4,275,32520000,2026-11-30,reserved
+Westline Gardens,WLG-A-125,villa,5,310,36580000,2026-11-30,available
+Westline Gardens,WLG-B-326,villa,5,310,37675000,2026-11-30,available
+Westline Gardens,WLG-A-327,villa,5,330,40110000,2026-11-30,sold
+Westline Gardens,WLG-B-528,villa,5,330,41275000,2026-11-30,available
+Westline Gardens,WLG-A-529,villa,5,350,43780000,2026-11-30,available
+Westline Gardens,WLG-B-230,villa,5,350,41920000,2026-11-30,available
