@@ -1,0 +1,6 @@
+project,code,type,bedrooms,size_sqm,price_egp,price_date,status
+Hyde Park Residences,HP-101,apartment,2,120,4500000,{TODAY},available
+Hyde Park Residences,HP-102,apartment,3,160,6200000,{TODAY},available
+Hyde Park Residences,HP-103,villa,5,400,18000000,{TODAY},available
+Hyde Park Residences,HP-104,apartment,2,118,4400000,{TODAY},sold
+Badya,BD-201,apartment,2,110,3900000,{OLD},available

@@ -1,0 +1,4 @@
+project,code,type,bedrooms,size_sqm,price_egp,price_date,status
+Badya,BD-9,apartment,2,110,3,900,000,2026-01-01,available
+NoSuchProject,X-1,apartment,2,110,100,2026-13-45,available
+Badya,BD-10,apartment,2,110,notanumber,2026-01-01,flying

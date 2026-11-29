@@ -1,0 +1,108 @@
+{
+ "id": "askSchedulerWf01",
+ "name": "ASK CRM - Scheduler (follow-ups, all brokerages)",
+ "nodes": [
+  {
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "field": "hours",
+       "hoursInterval": 1
+      }
+     ]
+    }
+   },
+   "id": "7b98264d-2b30-5608-a117-d07283dff325",
+   "name": "Every hour",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.2,
+   "position": [
+    0,
+    0
+   ]
+  },
+  {
+   "parameters": {
+    "assignments": {
+     "assignments": [
+      {
+       "id": "a1",
+       "name": "crm_url",
+       "value": "https://aipreneura.com/askagent",
+       "type": "string"
+      }
+     ]
+    },
+    "options": {}
+   },
+   "id": "6943116e-ee4a-53eb-85a1-bb040ffd4d02",
+   "name": "Config",
+   "type": "n8n-nodes-base.set",
+   "typeVersion": 3.4,
+   "position": [
+    220,
+    0
+   ],
+   "notes": "Only the CRM folder URL lives here. No keys."
+  },
+  {
+   "parameters": {
+    "method": "POST",
+    "url": "={{ $json.crm_url }}/api/index.php?r=cron",
+    "authentication": "genericCredentialType",
+    "genericAuthType": "httpHeaderAuth",
+    "sendBody": true,
+    "contentType": "json",
+    "specifyBody": "json",
+    "jsonBody": "{}",
+    "options": {
+     "timeout": 120000
+    }
+   },
+   "id": "3f710779-ccda-5684-8dfa-67700172aa5b",
+   "name": "Run follow-ups (all brokerages)",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    440,
+    0
+   ],
+   "credentials": {
+    "httpHeaderAuth": {
+     "id": "",
+     "name": "ASK CRM cron key"
+    }
+   },
+   "notes": "Create a Header Auth credential: Name = X-Cron-Key, Value = cron_key from your ask-config.php."
+  }
+ ],
+ "connections": {
+  "Every hour": {
+   "main": [
+    [
+     {
+      "node": "Config",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Config": {
+   "main": [
+    [
+     {
+      "node": "Run follow-ups (all brokerages)",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1"
+ },
+ "active": false
+}

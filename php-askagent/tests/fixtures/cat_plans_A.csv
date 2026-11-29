@@ -1,0 +1,2 @@
+project,name,down_payment_pct,years,installment_freq,notes,price_date
+Hyde Park Residences,10% down 8 years,10,8,quarterly,,{TODAY}

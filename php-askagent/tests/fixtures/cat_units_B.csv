@@ -1,0 +1,2 @@
+project,code,type,bedrooms,size_sqm,price_egp,price_date,status
+Mountain View Hills,MV-1,apartment,2,100,9999999,{TODAY},available

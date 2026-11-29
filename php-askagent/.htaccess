@@ -1,0 +1,19 @@
+# ASK CRM: protect a public_html subfolder
+Options -Indexes
+DirectoryIndex disabled
+<IfModule mod_rewrite.c>
+RewriteEngine On
+# pass the Authorization header to PHP (needed by the API on some Hostinger setups)
+RewriteCond %{HTTP:Authorization} .
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+</IfModule>
+<FilesMatch "(^config\.php$|^config\.sample\.php$|\.sql$|\.md$|\.json$|\.log$|\.txt$|\.sh$|^\.git)">
+  Require all denied
+</FilesMatch>
+# only these entry points may be executed from the web
+<FilesMatch "\.php$">
+  Require all denied
+</FilesMatch>
+<FilesMatch "^(webhook\.php)$">
+  Require all granted
+</FilesMatch>
