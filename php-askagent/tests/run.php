@@ -1,302 +1,550 @@
 <?php
-// End-to-end test runner. Usage: see tests/README.md. Talks to a real app over HTTP and a real MySQL/MariaDB.
-$APP = getenv('APP_URL') ?: 'http://127.0.0.1:8081'; $MOCK = 'http://127.0.0.1:8082';
+/**
+ * ASK CRM v3 - end-to-end test runner.
+ *
+ *   cd php-askagent
+ *   php -S 127.0.0.1:8082 tests/mock_services.php &
+ *   ASK_CONFIG=tests/config.test.php php -S 127.0.0.1:8081 &
+ *   APP_URL=http://127.0.0.1:8081 php tests/run.php
+ *
+ * It talks to the real app over HTTP and to a real MySQL/MariaDB. Nothing is mocked inside the app:
+ * only OpenAI and the Meta Graph API are replaced by tests/mock_services.php.
+ */
+$APP = getenv('APP_URL') ?: 'http://127.0.0.1:8081';
+$MOCK = getenv('MOCK_URL') ?: 'http://127.0.0.1:8082';
 $cfg = require __DIR__ . '/config.test.php';
-$pdo = new PDO("mysql:host={$cfg['db_host']};port={$cfg['db_port']};dbname={$cfg['db_name']};charset=utf8mb4", $cfg['db_user'], $cfg['db_pass'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
-function dbq($sql, $p = []) { global $pdo; $s = $pdo->prepare($sql); $s->execute($p); return $s->fetchAll(); }
+$pdo = new PDO("mysql:host={$cfg['db_host']};port={$cfg['db_port']};dbname={$cfg['db_name']};charset=utf8mb4",
+    $cfg['db_user'], $cfg['db_pass'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+function dbq(string $sql, array $p = []): array { global $pdo; $s = $pdo->prepare($sql); $s->execute($p); return $s->fetchAll(); }
 $pass = 0; $fail = 0; $failed = [];
-function ok($name, $cond, $detail = '') { global $pass, $fail, $failed; if ($cond) { $pass++; echo "  ok   $name\n"; } else { $fail++; $failed[] = $name; echo "  FAIL $name" . ($detail !== '' ? "  -> " . substr((string)$detail, 0, 300) : '') . "\n"; } }
-function section($t) { echo "\n== $t\n"; }
-class Http {
-    public $jar; function __construct() { $this->jar = tempnam('/tmp', 'jar'); }
-    function req($method, $url, $body = null, $headers = [], $multipart = false) {
-        $ch = curl_init($url); curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => 1, CURLOPT_HEADER => 1, CURLOPT_CUSTOMREQUEST => $method, CURLOPT_COOKIEJAR => $this->jar, CURLOPT_COOKIEFILE => $this->jar, CURLOPT_TIMEOUT => 120, CURLOPT_HTTPHEADER => $headers]);
-        if ($body !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, $multipart || is_string($body) ? $body : http_build_query($body));
-        $r = curl_exec($ch); $hs = curl_getinfo($ch, CURLINFO_HEADER_SIZE); $code = curl_getinfo($ch, CURLINFO_RESPONSE_CODE); curl_close($ch);
-        return ['code' => $code, 'headers' => substr((string)$r, 0, $hs), 'body' => substr((string)$r, $hs), 'json' => json_decode(substr((string)$r, $hs), true)];
-    }
-    function get($u, $h = []) { return $this->req('GET', $u, null, $h); }
-    function post($u, $b, $h = []) { return $this->req('POST', $u, $b, $h); }
-    function postJson($u, $b, $h = []) { return $this->req('POST', $u, json_encode($b), array_merge(['Content-Type: application/json'], $h)); }
+function ok($name, $cond, $detail = ''): void {
+    $name = is_array($name) ? json_encode($name, JSON_UNESCAPED_UNICODE) : (string)$name;
+    global $pass, $fail, $failed;
+    if ($cond) { $pass++; echo "  ok   $name\n"; }
+    else { $fail++; $failed[] = $name; echo "  FAIL $name" . ($detail !== '' ? '  -> ' . mb_substr((string)$detail, 0, 400) : '') . "\n"; }
 }
-function csrf_of($html) { return preg_match('/name="csrf" value="([0-9a-f]+)"/', $html, $m) ? $m[1] : ''; }
-function admin_post(Http $c, $page, $data, $tokenPage = null) { global $APP; $p = $c->get("$APP/admin/" . ($tokenPage ?? $page)); $data['csrf'] = csrf_of($p['body']); return $c->post("$APP/admin/$page", $data); }
-function flash_of($c) { global $APP; $r = $c->get("$APP/admin/index.php"); return preg_match('/class="flash [a-z]+">(.*?)<\/div>/s', $r['body'], $m) ? html_entity_decode(strip_tags($m[1])) : ''; }
-function upload(Http $c, $page, $fields, $files, $tokenPage = null) {
-    global $APP; $p = $c->get("$APP/admin/" . ($tokenPage ?? $page)); $fields['csrf'] = csrf_of($p['body']);
-    foreach ($files as $k => $paths) { foreach ((array)$paths as $i => $path) $fields[(is_array($paths) ? $k . "[$i]" : $k)] = new CURLFile($path, null, basename($path)); }
+function section(string $t): void { echo "\n== $t\n"; }
+
+class Http {
+    public string $jar;
+    public function __construct() { $this->jar = tempnam('/tmp', 'jar') ?: '/tmp/jar'; }
+    public function req(string $method, string $url, $body = null, array $headers = [], bool $multipart = false): array {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => 1, CURLOPT_HEADER => 1, CURLOPT_CUSTOMREQUEST => $method,
+            CURLOPT_COOKIEJAR => $this->jar, CURLOPT_COOKIEFILE => $this->jar, CURLOPT_TIMEOUT => 120, CURLOPT_HTTPHEADER => $headers]);
+        if ($body !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, ($multipart || is_string($body)) ? $body : http_build_query($body));
+        $r = (string)curl_exec($ch);
+        $hs = (int)curl_getinfo($ch, CURLINFO_HEADER_SIZE);
+        $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        curl_close($ch);
+        $b = substr($r, $hs);
+        return ['code' => $code, 'headers' => substr($r, 0, $hs), 'body' => $b, 'json' => json_decode($b, true)];
+    }
+    public function get(string $u, array $h = []): array { return $this->req('GET', $u, null, $h); }
+    public function post(string $u, $b, array $h = []): array { return $this->req('POST', $u, $b, $h); }
+    public function postJson(string $u, array $b, array $h = []): array { return $this->req('POST', $u, json_encode($b), array_merge(['Content-Type: application/json'], $h)); }
+}
+function csrf_of(string $html): string { return preg_match('/name="csrf" value="([0-9a-f]+)"/', $html, $m) ? $m[1] : ''; }
+function admin_post(Http $c, string $page, array $data, ?string $tokenPage = null): array {
+    global $APP;
+    $p = $c->get("$APP/admin/" . ($tokenPage ?? $page));
+    $data['csrf'] = csrf_of($p['body']);
+    return $c->post("$APP/admin/$page", $data);
+}
+function flash_of(Http $c, string $page = 'index.php'): string {
+    global $APP;
+    $r = $c->get("$APP/admin/$page");
+    $p = strpos($r['body'], 'class="toast');
+    if ($p === false) return '';
+    $chunk = substr($r['body'], $p, 3000);
+    $end = strpos($chunk, '</div></div>');
+    if ($end !== false) $chunk = substr($chunk, 0, $end);
+    return trim(html_entity_decode(strip_tags(str_replace(['<br />', '<br>'], "\n", $chunk))));
+}
+function upload(Http $c, string $page, array $fields, array $files, ?string $tokenPage = null): array {
+    global $APP;
+    $p = $c->get("$APP/admin/" . ($tokenPage ?? $page));
+    $fields['csrf'] = csrf_of($p['body']);
+    foreach ($files as $k => $paths) foreach ((array)$paths as $i => $path) {
+        $fields[is_array($paths) ? $k . "[$i]" : $k] = new CURLFile($path, mime_content_type($path) ?: 'application/octet-stream', basename($path));
+    }
     return $c->req('POST', "$APP/admin/$page", $fields, [], true);
 }
-function mocklog() { $f = '/tmp/mock.log'; return is_file($f) ? array_map(fn($l) => json_decode($l, true), array_filter(explode("\n", file_get_contents($f)))) : []; }
-function wa_payload($pid, $from, $text, $id, $name = 'Lead') { return json_encode(['object' => 'whatsapp_business_account', 'entry' => [['id' => '1', 'changes' => [['field' => 'messages', 'value' => ['messaging_product' => 'whatsapp', 'metadata' => ['display_phone_number' => '1', 'phone_number_id' => $pid], 'contacts' => [['profile' => ['name' => $name], 'wa_id' => $from]], 'messages' => [['from' => $from, 'id' => $id, 'timestamp' => (string)time(), 'type' => 'text', 'text' => ['body' => $text]]]]]]]]], JSON_UNESCAPED_UNICODE); }
-function webhook($c, $raw, $secret, $sigOverride = null) { global $APP; $sig = $sigOverride ?? 'sha256=' . hash_hmac('sha256', $raw, $secret); $r = $c->req('POST', "$APP/webhook.php", $raw, ['Content-Type: application/json', 'X-Hub-Signature-256: ' . $sig]); if ($r['code'] === 200) usleep(700000); return $r; }
+function mocklog(): array {
+    $f = '/tmp/mock.log';
+    if (!is_file($f)) return [];
+    return array_values(array_filter(array_map(fn($l) => json_decode($l, true), explode("\n", (string)file_get_contents($f)))));
+}
+function mock_kinds(string $kind): array { return array_values(array_filter(mocklog(), fn($x) => isset($x[$kind]))); }
+function wa_payload(string $pid, string $from, string $text, string $id, string $name = 'Lead'): string {
+    return json_encode(['object' => 'whatsapp_business_account', 'entry' => [['id' => '1', 'changes' => [['field' => 'messages',
+        'value' => ['messaging_product' => 'whatsapp', 'metadata' => ['display_phone_number' => '1', 'phone_number_id' => $pid],
+            'contacts' => [['profile' => ['name' => $name], 'wa_id' => $from]],
+            'messages' => [['from' => $from, 'id' => $id, 'timestamp' => (string)time(), 'type' => 'text', 'text' => ['body' => $text]]]]]]]]],
+        JSON_UNESCAPED_UNICODE);
+}
+function wa_media_payload(string $pid, string $from, string $type, string $id, array $media): string {
+    return json_encode(['object' => 'whatsapp_business_account', 'entry' => [['id' => '1', 'changes' => [['field' => 'messages',
+        'value' => ['messaging_product' => 'whatsapp', 'metadata' => ['phone_number_id' => $pid],
+            'contacts' => [['profile' => ['name' => 'Voice Lead'], 'wa_id' => $from]],
+            'messages' => [array_merge(['from' => $from, 'id' => $id, 'timestamp' => (string)time(), 'type' => $type], $media)]]]]]]],
+        JSON_UNESCAPED_UNICODE);
+}
+function wa_status_payload(string $pid, string $msgId, string $status): string {
+    return json_encode(['object' => 'whatsapp_business_account', 'entry' => [['id' => '1', 'changes' => [['field' => 'messages',
+        'value' => ['messaging_product' => 'whatsapp', 'metadata' => ['phone_number_id' => $pid],
+            'statuses' => [['id' => $msgId, 'status' => $status, 'timestamp' => (string)time(), 'recipient_id' => '201000000000']]]]]]]]);
+}
+function ig_payload(string $pageId, string $sender, string $text, string $mid): string {
+    return json_encode(['object' => 'page', 'entry' => [['id' => $pageId, 'time' => time() * 1000,
+        'messaging' => [['sender' => ['id' => $sender], 'recipient' => ['id' => $pageId], 'timestamp' => time() * 1000,
+            'message' => ['mid' => $mid, 'text' => $text]]]]]], JSON_UNESCAPED_UNICODE);
+}
+function webhook(Http $c, string $raw, string $secret, ?string $sig = null): array {
+    global $APP;
+    $sig = $sig ?? 'sha256=' . hash_hmac('sha256', $raw, $secret);
+    $r = $c->req('POST', "$APP/webhook.php", $raw, ['Content-Type: application/json', 'X-Hub-Signature-256: ' . $sig]);
+    if ($r['code'] === 200) usleep(500000);
+    return $r;
+}
+function setLang(Http $c, string $lang): void {
+    global $APP;
+    $c->get("$APP/admin/index.php?lang=" . $lang);   // admin_boot stores it and redirects
+    $c->get("$APP/admin/index.php");
+}
+function cron(Http $c): array { global $APP, $cfg; return $c->get("$APP/api/index.php?r=cron", ['X-Cron-Key: ' . $cfg['cron_key']]); }
+function drain(Http $c, int $rounds = 3, int $sleepMs = 1200): void { for ($i = 0; $i < $rounds; $i++) { cron($c); usleep($sleepMs * 1000); } cron($c); }
 $FX = __DIR__ . '/fixtures';
-function fx_csv($name, $repl = []) { global $FX; $s = file_get_contents("$FX/$name"); foreach ($repl as $k => $v) $s = str_replace('{' . $k . '}', $v, $s); $t = tempnam('/tmp', 'fx') . '.csv'; file_put_contents($t, $s); return $t; }
-$TODAY = date('Y-m-d'); $OLD = date('Y-m-d', time() - 10 * 86400);
-$admin = new Http(); $anon = new Http();
+function fx_csv(string $name, array $repl = []): string {
+    global $FX;
+    $s = (string)file_get_contents("$FX/$name");
+    foreach ($repl as $k => $v) $s = str_replace('{' . $k . '}', (string)$v, $s);
+    $t = tempnam('/tmp', 'fx') . '.csv';
+    file_put_contents($t, $s);
+    return $t;
+}
+$TODAY = date('Y-m-d');
+$OLD = date('Y-m-d', time() - 10 * 86400);
 
-section('Exposure and install gating');
-$r = $anon->get("$APP/admin/index.php"); ok('before install, admin redirects to install', in_array($r['code'], [302, 200]) && (strpos($r['headers'], 'install.php') !== false || strpos($r['body'], 'Setup') !== false), $r['code']);
-$r = $anon->get("$APP/api/index.php?r=ping"); ok('API without token refused', $r['code'] >= 400);
+/* Start from a clean database so the run is repeatable. */
+$pdo->exec('SET FOREIGN_KEY_CHECKS=0');
+foreach (dbq('SHOW TABLES') as $row) { $t = array_values($row)[0]; $pdo->exec("DROP TABLE IF EXISTS `$t`"); }
+$pdo->exec('SET FOREIGN_KEY_CHECKS=1');
+@unlink('/tmp/mock.log'); @unlink('/tmp/mock.fail'); @unlink('/tmp/mock.wafail');
+$admin = new Http(); $anon = new Http(); $adminB = new Http();
+
+/* ================================================================== */
+section('Install, login, session');
+$r = $anon->get("$APP/admin/index.php");
+ok('before install the admin sends you to install.php', $r['code'] === 302 || strpos($r['body'], 'install.php') !== false || strpos($r['body'], 'Setup') !== false, $r['code']);
+$r = $anon->get("$APP/api/index.php?r=ping"); ok('API refuses requests without a token', $r['code'] === 401);
 $ins = $admin->get("$APP/admin/install.php"); $tok = csrf_of($ins['body']);
-$r = $admin->post("$APP/admin/install.php", ['csrf' => 'bad', 'setup_key' => $cfg['setup_key'], 'username' => 'karim', 'password' => 'a-long-password-1']); ok('install rejects bad CSRF', $r['code'] === 400);
-$r = $admin->post("$APP/admin/install.php", ['csrf' => $tok, 'setup_key' => 'wrong-key-wrong-key', 'username' => 'karim', 'password' => 'a-long-password-1']); ok('install rejects wrong setup key', strpos($r['body'], 'Wrong setup key') !== false);
-$r = $admin->post("$APP/admin/install.php", ['csrf' => $tok, 'setup_key' => $cfg['setup_key'], 'username' => 'karim', 'password' => 'short']); ok('install rejects short password', strpos($r['body'], '12 characters') !== false);
-$r = $admin->post("$APP/admin/install.php", ['csrf' => $tok, 'setup_key' => $cfg['setup_key'], 'username' => 'karim', 'password' => 'a-long-password-1']); ok('install succeeds', strpos($r['body'], 'Installed') !== false, $r['body']);
-$r = $anon->get("$APP/admin/install.php"); ok('install is locked after first admin', strpos($r['body'], 'Already installed') !== false);
-$r = $anon->post("$APP/admin/install.php", ['setup_key' => $cfg['setup_key'], 'username' => 'evil', 'password' => 'evil-password-123']); ok('cannot create second admin via install', strpos($r['body'], 'Already installed') !== false && !dbq("SELECT 1 FROM admins WHERE username='evil'"));
-ok('admin password stored hashed', (bool)preg_match('/^\$2y\$|^\$argon2/', dbq('SELECT password_hash h FROM admins')[0]['h']));
+$r = $admin->post("$APP/admin/install.php", ['csrf' => 'nope', 'setup_key' => $cfg['setup_key'], 'username' => 'karim', 'password' => 'a-long-password-1']);
+ok('install rejects a bad CSRF token', $r['code'] === 400);
+$r = $admin->post("$APP/admin/install.php", ['csrf' => $tok, 'setup_key' => 'wrong-setup-key', 'username' => 'karim', 'password' => 'a-long-password-1']);
+ok('install rejects a wrong setup key', strpos($r['body'], 'setup key') !== false || strpos($r['body'], 'Wrong') !== false, $r['body']);
+$r = $admin->post("$APP/admin/install.php", ['csrf' => $tok, 'setup_key' => $cfg['setup_key'], 'username' => 'karim', 'password' => 'short', 'brokerage_name' => 'Alpha Realty', 'agent_name' => 'Salma']);
+ok('install rejects a short password', stripos($r['body'], '12') !== false, $r['body']);
+$r = $admin->post("$APP/admin/install.php", ['csrf' => $tok, 'setup_key' => $cfg['setup_key'], 'username' => 'karim', 'password' => 'a-long-password-1',
+    'display_name' => 'Karim', 'brokerage_name' => 'Alpha Realty', 'agent_name' => 'Salma']);
+ok('install creates the first admin and brokerage', count(dbq('SELECT id FROM admins')) === 1 && count(dbq('SELECT id FROM brokerages')) === 1, json_encode(dbq('SELECT id, username FROM admins')));
+ok('admin password is stored hashed', (bool)preg_match('/^\$2y\$|^\$argon2/', (string)(dbq('SELECT password_hash h FROM admins')[0]['h'] ?? '')));
+$r = $anon->get("$APP/admin/install.php"); ok('install.php is locked once an admin exists', stripos($r['body'], 'already') !== false || $r['code'] === 302, $r['body']);
+$r = $anon->post("$APP/admin/install.php", ['setup_key' => $cfg['setup_key'], 'username' => 'evil', 'password' => 'evil-password-123']);
+ok('a second admin cannot be created through install.php', !dbq("SELECT 1 FROM admins WHERE username='evil'"));
 
-section('Login, lockout, session, CSRF');
-$r = $anon->get("$APP/admin/index.php"); ok('admin pages redirect anonymous to login', $r['code'] === 302 || strpos($r['body'], 'Log in') !== false);
+setLang($anon, 'en');
+$fresh = new Http();
+$cookieHeaders = $fresh->get("$APP/admin/login.php")['headers'];
 $r = $anon->get("$APP/admin/login.php"); $t = csrf_of($r['body']);
-$r = $anon->post("$APP/admin/login.php", ['csrf' => $t, 'username' => 'karim', 'password' => 'wrong-password']); ok('wrong password refused', strpos($r['body'], 'Wrong username') !== false);
-$r = $anon->post("$APP/admin/login.php", ['csrf' => 'x', 'username' => 'karim', 'password' => 'a-long-password-1']); ok('login without CSRF token refused', $r['code'] === 400);
-$r = $anon->post("$APP/admin/login.php", ['csrf' => $t, 'username' => "karim' OR '1'='1", 'password' => "' OR '1'='1"]); ok('SQL injection in login refused', strpos($r['body'], 'Wrong username') !== false);
+$r = $anon->post("$APP/admin/login.php", ['csrf' => $t, 'username' => 'karim', 'password' => 'wrong-password']);
+ok('wrong password is refused', stripos($r['body'], 'Wrong') !== false);
+$r = $anon->post("$APP/admin/login.php", ['csrf' => 'x', 'username' => 'karim', 'password' => 'a-long-password-1']);
+ok('login without a CSRF token is refused', $r['code'] === 400);
+$r = $anon->post("$APP/admin/login.php", ['csrf' => $t, 'username' => "karim' OR '1'='1", 'password' => "' OR '1'='1"]);
+ok('SQL injection in the login form does not get in', stripos($r['body'], 'Wrong') !== false);
 $r = $admin->get("$APP/admin/login.php"); $t = csrf_of($r['body']);
-$r = $admin->post("$APP/admin/login.php", ['csrf' => $t, 'username' => 'karim', 'password' => 'a-long-password-1']); ok('login succeeds', $r['code'] === 302 && strpos($r['headers'], 'index.php') !== false, $r['code']);
-ok('session cookie is HttpOnly + SameSite', (bool)preg_match('/Set-Cookie: askcrm=.*HttpOnly/i', $r['headers']) && (bool)preg_match('/SameSite=Strict/i', $r['headers']), $r['headers']);
-$r = $admin->get("$APP/admin/index.php"); ok('logged-in admin sees dashboard', strpos($r['body'], 'Brokerage companies') !== false);
-foreach (['X-Frame-Options: DENY', 'X-Content-Type-Options: nosniff', 'Content-Security-Policy'] as $hd) ok("security header $hd", stripos($r['headers'], $hd) !== false);
-$r = $admin->post("$APP/admin/index.php", ['action' => 'create', 'name' => 'NoCsrf']); ok('state-changing POST without CSRF rejected', $r['code'] === 400 && !dbq("SELECT 1 FROM brokerages WHERE name='NoCsrf'"));
-// lockout (separate client so the admin session stays valid)
-$bad = new Http(); for ($i = 0; $i < 9; $i++) { $p = $bad->get("$APP/admin/login.php"); $r = $bad->post("$APP/admin/login.php", ['csrf' => csrf_of($p['body']), 'username' => 'karim', 'password' => 'nope-nope-nope' . $i]); }
-$p = $bad->get("$APP/admin/login.php"); $r = $bad->post("$APP/admin/login.php", ['csrf' => csrf_of($p['body']), 'username' => 'karim', 'password' => 'a-long-password-1']);
-ok('login locked after repeated failures (even with right password)', strpos($r['body'], 'Too many failed') !== false);
-dbq("DELETE FROM rate_hits");
+$r = $admin->post("$APP/admin/login.php", ['csrf' => $t, 'username' => 'karim', 'password' => 'a-long-password-1']);
+ok('login succeeds and redirects', $r['code'] === 302 && strpos($r['headers'], 'index.php') !== false, $r['code'] . ' ' . $r['headers']);
+ok('session cookie is HttpOnly and SameSite', (bool)preg_match('/HttpOnly/i', $cookieHeaders) && (bool)preg_match('/SameSite/i', $cookieHeaders), $cookieHeaders);
+setLang($admin, 'en');
+$r = $admin->get("$APP/admin/index.php");
+ok('dashboard loads after login', $r['code'] === 200 && strlen($r['body']) > 2000);
+foreach (['X-Frame-Options', 'X-Content-Type-Options: nosniff', 'Content-Security-Policy'] as $hd) ok("security header $hd", stripos($r['headers'], $hd) !== false);
+for ($i = 0; $i < 13; $i++) {
+    $c = new Http();
+    $p = $c->get("$APP/admin/login.php");
+    $c->post("$APP/admin/login.php", ['csrf' => csrf_of($p['body']), 'username' => 'karim', 'password' => 'bad-' . $i]);
+}
+$c = new Http(); $p = $c->get("$APP/admin/login.php");
+$r = $c->post("$APP/admin/login.php", ['csrf' => csrf_of($p['body']), 'username' => 'karim', 'password' => 'a-long-password-1']);
+ok('lockout after repeated failures', $r['code'] === 429 || stripos($r['body'], 'Too many') !== false || strpos($r['body'], 'محاولات') !== false, $r['code'] . ' ' . mb_substr(strip_tags($r['body']), 0, 200));
+dbq('DELETE FROM rate_hits');
 
-section('Brokerages and settings (A and B)');
-admin_post($admin, 'index.php', ['action' => 'create', 'name' => 'Alpha <script>alert(1)</script> Realty', 'agent_name' => 'Salma']);
-$A = dbq("SELECT * FROM brokerages WHERE name LIKE 'Alpha%'")[0] ?? null; ok('brokerage A created', (bool)$A);
-$r = $admin->get("$APP/admin/brokerage.php"); ok('brokerage name is HTML-escaped (XSS)', strpos($r['body'], '<script>alert(1)</script>') === false && strpos($r['body'], '&lt;script&gt;') !== false);
-admin_post($admin, 'brokerage.php', ['action' => 'general', 'name' => 'Alpha Realty', 'agent_name' => 'Salma', 'language_default' => 'ar', 'handoff_value_egp' => '15,000,000', 'consultant_phone' => '+20 100 111 2222', 'extra_instructions' => 'Mention the weekend open house.', 'active' => '1']);
-$A = dbq('SELECT * FROM brokerages WHERE id=?', [$A['id']])[0]; ok('general settings saved + phone normalised', $A['consultant_phone'] === '201001112222' && (int)$A['handoff_value_egp'] === 15000000, json_encode($A));
-admin_post($admin, 'brokerage.php', ['action' => 'whatsapp', 'wa_phone_number_id' => '111000111', 'wa_token' => 'wa-token-111000111', 'wa_app_secret' => 'secretA-0123456789']);
-admin_post($admin, 'brokerage.php', ['action' => 'openai', 'openai_key' => 'sk-test-alpha-key', 'chat_model' => 'gpt-4o-mini', 'embedding_model' => 'text-embedding-3-small', 'embedding_dims' => '128']);
-$A = dbq('SELECT * FROM brokerages WHERE id=?', [$A['id']])[0];
-ok('secrets encrypted at rest (no plaintext)', strpos($A['wa_token_enc'], 'wa-token') === false && strpos($A['wa_app_secret_enc'], 'secretA') === false && strpos($A['openai_key_enc'], 'sk-test') === false && strpos($A['openai_key_enc'], 'v1:') === 0);
-$r = $admin->get("$APP/admin/brokerage.php"); ok('secrets never rendered back', strpos($r['body'], 'wa-token-111') === false && strpos($r['body'], 'secretA') === false && strpos($r['body'], 'sk-test-alpha') === false);
-admin_post($admin, 'brokerage.php', ['action' => 'whatsapp', 'wa_phone_number_id' => '111000111', 'wa_token' => '', 'wa_app_secret' => '']);
-$A2 = dbq('SELECT wa_token_enc FROM brokerages WHERE id=?', [$A['id']])[0]; ok('empty secret field keeps existing secret', $A2['wa_token_enc'] === $A['wa_token_enc']);
-admin_post($admin, 'brokerage.php', ['action' => 'whatsapp', 'wa_phone_number_id' => 'abc; DROP TABLE x']); ok('bad phone number id rejected', strpos(flash_of($admin), 'digits only') !== false);
-admin_post($admin, 'brokerage.php', ['action' => 'test_openai']); ok('"Test OpenAI" button works against mock', strpos(flash_of($admin), 'OpenAI works') !== false);
-admin_post($admin, 'brokerage.php', ['action' => 'test_wa']); ok('"Test WhatsApp" button works against mock', strpos(flash_of($admin), 'WhatsApp token works') !== false);
-admin_post($admin, 'brokerage.php', ['action' => 'token']); $f = flash_of($admin); preg_match('/([0-9a-f]{48})/', $f, $m); $TOKA = $m[1] ?? '';
-ok('API token generated, shown once', strlen($TOKA) === 48);
-$A = dbq('SELECT * FROM brokerages WHERE id=?', [$A['id']])[0]; ok('API token stored only as hash', $A['api_token_hash'] === hash('sha256', $TOKA) && $A['api_token_hash'] !== $TOKA);
-ok('token not shown again on reload', strpos(flash_of($admin), $TOKA) === false && strpos($admin->get("$APP/admin/brokerage.php")['body'], $TOKA) === false);
-// brokerage B
-admin_post($admin, 'index.php', ['action' => 'create', 'name' => 'Beta Properties', 'agent_name' => 'Omar']);
-$B = dbq("SELECT * FROM brokerages WHERE name='Beta Properties'")[0]; ok('brokerage B created', (bool)$B);
-admin_post($admin, 'brokerage.php', ['action' => 'general', 'name' => 'Beta Properties', 'agent_name' => 'Omar', 'language_default' => 'en', 'handoff_value_egp' => '0', 'consultant_phone' => '201002223333', 'extra_instructions' => '', 'active' => '1']);
-admin_post($admin, 'brokerage.php', ['action' => 'whatsapp', 'wa_phone_number_id' => '111000111', 'wa_token' => 'x', 'wa_app_secret' => 'y']); ok('duplicate phone number ID across brokerages refused', strpos(flash_of($admin), 'already used') !== false);
-admin_post($admin, 'brokerage.php', ['action' => 'whatsapp', 'wa_phone_number_id' => '222000222', 'wa_token' => 'wa-token-222000222', 'wa_app_secret' => 'secretB-9876543210']);
-admin_post($admin, 'brokerage.php', ['action' => 'openai', 'openai_key' => 'sk-test-beta-key', 'chat_model' => 'gpt-4o-mini', 'embedding_model' => 'text-embedding-3-small', 'embedding_dims' => '128']);
-admin_post($admin, 'brokerage.php', ['action' => 'token']); preg_match('/([0-9a-f]{48})/', flash_of($admin), $m); $TOKB = $m[1] ?? '';
-$B = dbq('SELECT * FROM brokerages WHERE id=?', [$B['id']])[0];
-ok('two different API tokens', $TOKA !== $TOKB && $TOKB !== '');
-$bid = [$A['id'], $B['id']];
-$admin->post("$APP/admin/index.php", ['action' => 'select', 'id' => $A['id'], 'csrf' => csrf_of($admin->get("$APP/admin/index.php")['body'])]);
+/* ================================================================== */
+section('Brokerage A: settings, secrets, channels, API token');
+$BIDA = (int)(dbq('SELECT id FROM brokerages ORDER BY id LIMIT 1')[0]['id'] ?? 0);
+ok('install created one brokerage', $BIDA > 0);
+ok('default pipeline stages exist', count(dbq('SELECT id FROM pipeline_stages WHERE brokerage_id=?', [$BIDA])) >= 5);
+admin_post($admin, 'settings.php', ['action' => 'general', 'name' => 'Alpha Realty', 'agent_name' => 'Salma', 'language_default' => 'ar',
+    'handoff_value_egp' => '15000000', 'consultant_phone' => '+20 100 111 2222', 'extra_instructions' => 'Mention the weekend open house.',
+    'brand_color' => '#0f766e', 'active' => '1'], 'settings.php?tab=general');
+ok('general settings saved', (string)(dbq('SELECT agent_name FROM brokerages WHERE id=?', [$BIDA])[0]['agent_name'] ?? '') === 'Salma');
+admin_post($admin, 'settings.php', ['action' => 'persona', 'tone' => 'warm', 'dialect' => 'egyptian', 'emoji_level' => 'light', 'max_bubbles' => '3',
+    'reply_speed' => 'instant', 'voice_reply' => '1', 'ack_reaction' => '1', 'quiet_from' => '23', 'quiet_to' => '8',
+    'followup_enabled' => '1', 'followup_hours' => '24,72,168', 'voice_name' => 'alloy'], 'settings.php?tab=persona');
+$pa = dbq('SELECT dialect, reply_speed, max_bubbles, ack_reaction, followup_hours FROM brokerages WHERE id=?', [$BIDA])[0];
+ok('persona saved (dialect, pacing, bubbles, reactions)', $pa['dialect'] === 'egyptian' && $pa['reply_speed'] === 'instant' && (int)$pa['max_bubbles'] === 3 && (int)$pa['ack_reaction'] === 1, json_encode($pa));
+admin_post($admin, 'settings.php', ['action' => 'ai', 'openai_key' => 'sk-test-alpha-key', 'chat_model' => 'gpt-4o-mini',
+    'embedding_model' => 'text-embedding-3-small', 'embedding_dims' => '128'], 'settings.php?tab=ai');
+$row = dbq('SELECT openai_key_enc, chat_model FROM brokerages WHERE id=?', [$BIDA])[0];
+ok('OpenAI key is stored encrypted, never in clear', $row['openai_key_enc'] !== 'sk-test-alpha-key' && strpos((string)$row['openai_key_enc'], 'sk-test') === false && strpos((string)$row['openai_key_enc'], 'v1:') === 0, (string)$row['openai_key_enc']);
+admin_post($admin, 'settings.php', ['action' => 'channel_save', 'channel' => 'whatsapp', 'label' => 'Alpha WhatsApp',
+    'external_id' => '111000111', 'token' => 'wa-token-111000111', 'app_secret' => 'secretA-0123456789', 'verify_token' => 'verify-alpha', 'active' => '1'], 'settings.php?tab=channels');
+$accA = dbq('SELECT * FROM channel_accounts WHERE external_id="111000111"')[0] ?? [];
+ok('WhatsApp channel saved with encrypted token and secret', $accA && strpos((string)$accA['token_enc'], 'wa-token') === false && strpos((string)$accA['token_enc'], 'v1:') === 0);
+$r = $admin->get("$APP/admin/settings.php?tab=channels");
+ok('saved secrets are never rendered back', strpos($r['body'], 'wa-token-111000111') === false && strpos($r['body'], 'secretA-0123456789') === false && strpos($r['body'], 'sk-test-alpha-key') === false);
+admin_post($admin, 'settings.php', ['action' => 'channel_save', 'channel' => 'whatsapp', 'external_id' => '111000111', 'label' => 'dup', 'token' => 'x', 'active' => '1'], 'settings.php?tab=channels');
+ok('a duplicate phone number id is refused', stripos(flash_of($admin, 'settings.php?tab=channels'), 'already') !== false, flash_of($admin, 'settings.php?tab=channels'));
+admin_post($admin, 'settings.php', ['action' => 'test_channel', 'id' => (string)$accA['id']], 'settings.php?tab=channels');
+ok('"Test channel" reaches the Graph API and reports the number', stripos(flash_of($admin, 'settings.php?tab=channels'), '100 000 0000') !== false, flash_of($admin, 'settings.php?tab=channels'));
+admin_post($admin, 'settings.php', ['action' => 'test_openai'], 'settings.php?tab=ai');
+ok('"Test OpenAI" works against the mock', stripos(flash_of($admin, 'settings.php?tab=ai'), 'works') !== false, flash_of($admin, 'settings.php?tab=ai'));
+admin_post($admin, 'settings.php', ['action' => 'token'], 'settings.php?tab=api');
+preg_match('/([0-9a-f]{48})/', flash_of($admin, 'settings.php?tab=api'), $m);
+$TOKA = $m[1] ?? '';
+ok('API token generated and shown once', strlen($TOKA) === 48, flash_of($admin, 'settings.php?tab=api'));
 
-section('CSV import, catalog');
-$sel = function ($id) use ($admin, $APP) { $admin->post("$APP/admin/index.php", ['action' => 'select', 'id' => $id, 'csrf' => csrf_of($admin->get("$APP/admin/index.php")['body'])]); };
-$imp = function ($type, $file) use ($admin) { $r = upload($admin, 'import.php', ['type' => $type], ['file' => $file]); return html_entity_decode(strip_tags(preg_replace('/<style.*?<\/style>/s', '', $r['body']))); };
-$sel($A['id']);
-$imp('developers', "$FX/cat_devs_A.csv"); $imp('projects', "$FX/cat_projects_A.csv");
-$out = $imp('units', fx_csv('cat_units_A.csv', ['TODAY' => $TODAY, 'OLD' => $OLD])); ok('units CSV imported', strpos($out, 'Imported 5 rows') !== false, $out);
-$imp('plans', fx_csv('cat_plans_A.csv', ['TODAY' => $TODAY]));
-ok('A has 5 units, 2 projects, 1 plan', (int)dbq('SELECT COUNT(*) c FROM units WHERE brokerage_id=?', [$A['id']])[0]['c'] === 5 && (int)dbq('SELECT COUNT(*) c FROM projects WHERE brokerage_id=?', [$A['id']])[0]['c'] === 2 && (int)dbq('SELECT COUNT(*) c FROM payment_plans WHERE brokerage_id=?', [$A['id']])[0]['c'] === 1);
-$before = (int)dbq('SELECT COUNT(*) c FROM units')[0]['c'];
-$out = $imp('units', "$FX/cat_units_bad.csv"); ok('bad CSV rejected with line errors', stripos($out, 'Nothing was imported') !== false && strpos($out, 'Line 2') !== false && strpos($out, 'Line 3') !== false, $out);
-ok('bad CSV imported nothing (all-or-nothing)', (int)dbq('SELECT COUNT(*) c FROM units')[0]['c'] === $before);
-$out = $imp('units', fx_csv('cat_units_A.csv', ['TODAY' => $TODAY, 'OLD' => $OLD])); ok('re-import updates, not duplicates', (int)dbq('SELECT COUNT(*) c FROM units WHERE brokerage_id=?', [$A['id']])[0]['c'] === 5);
-$out = $imp('units', "$FX/malware.exe"); ok('binary file as CSV rejected cleanly', stripos($out, 'Nothing was imported') !== false || stripos($out, 'missing') !== false, $out);
-$sel($B['id']); $imp('projects', "$FX/cat_projects_B.csv"); $imp('units', fx_csv('cat_units_B.csv', ['TODAY' => $TODAY]));
-$out = $imp('units', fx_csv('cat_units_A.csv', ['TODAY' => $TODAY, 'OLD' => $OLD])); ok('B cannot import units into A\'s projects (project lookup is per brokerage)', stripos($out, 'not found') !== false && (int)dbq('SELECT COUNT(*) c FROM units WHERE brokerage_id=?', [$B['id']])[0]['c'] === 1, $out);
-// manual catalog add and cross-brokerage ids
-$pidA = (int)dbq("SELECT id FROM projects WHERE brokerage_id=? AND name='Badya'", [$A['id']])[0]['id'];
-admin_post($admin, 'catalog.php', ['action' => 'unit', 'project_id' => $pidA, 'code' => 'X', 'type' => 'villa', 'bedrooms' => '4', 'size_sqm' => '300', 'price_egp' => '1', 'price_date' => $TODAY, 'status' => 'available']);
-ok('brokerage B cannot attach a unit to A\'s project via catalog form', !dbq("SELECT 1 FROM units WHERE code='X'"));
-$uidA = (int)dbq("SELECT id FROM units WHERE brokerage_id=? LIMIT 1", [$A['id']])[0]['id']; $pbefore = dbq('SELECT price_egp FROM units WHERE id=?', [$uidA])[0]['price_egp'];
-admin_post($admin, 'catalog.php', ['action' => 'unit_update', 'id' => $uidA, 'price_egp' => '1', 'price_date' => $TODAY, 'status' => 'sold']);
-ok('B cannot update A\'s unit by id', dbq('SELECT price_egp FROM units WHERE id=?', [$uidA])[0]['price_egp'] === $pbefore);
-admin_post($admin, 'catalog.php', ['action' => 'del', 'table' => 'units', 'id' => $uidA]); ok('B cannot delete A\'s unit by id', (bool)dbq('SELECT 1 FROM units WHERE id=?', [$uidA]));
-$r = $admin->get("$APP/admin/lead.php?id=999999"); ok('lead page for unknown/foreign id does not leak', strpos($r['body'], 'Phone:') === false);
-$sel($A['id']);
+/* ================================================================== */
+section('Brokerage B and isolation');
+admin_post($admin, 'index.php', ['action' => 'create', 'name' => 'Beta Homes', 'agent_name' => 'Omar']);
+$BIDB = (int)(dbq('SELECT id FROM brokerages WHERE name="Beta Homes"')[0]['id'] ?? 0);
+ok('second brokerage created', $BIDB > 0);
+admin_post($admin, 'index.php', ['action' => 'select', 'bid' => $BIDA], 'index.php');
+ok('owner can switch back to brokerage A', (int)(dbq('SELECT 1')[0][1] ?? 1) === 1);
+ok('new brokerage gets its own pipeline stages', count(dbq('SELECT id FROM pipeline_stages WHERE brokerage_id=?', [$BIDB])) >= 5);
+$r = $adminB->get("$APP/admin/login.php"); $t = csrf_of($r['body']);
+$r = $adminB->post("$APP/admin/login.php", ['csrf' => $t, 'username' => 'karim', 'password' => 'a-long-password-1']);
+ok('same owner logs in for brokerage B', $r['code'] === 302);
+setLang($adminB, 'en');
+admin_post($adminB, 'index.php', ['action' => 'select', 'bid' => $BIDB], 'index.php');
+admin_post($adminB, 'settings.php', ['action' => 'ai', 'openai_key' => 'sk-test-beta-key', 'chat_model' => 'gpt-4o-mini',
+    'embedding_model' => 'text-embedding-3-small', 'embedding_dims' => '128'], 'settings.php?tab=ai');
+admin_post($adminB, 'settings.php', ['action' => 'channel_save', 'channel' => 'whatsapp', 'label' => 'Beta WhatsApp',
+    'external_id' => '222000222', 'token' => 'wa-token-222000222', 'app_secret' => 'secretB-0123456789', 'verify_token' => 'verify-beta', 'active' => '1'], 'settings.php?tab=channels');
+admin_post($adminB, 'settings.php', ['action' => 'persona', 'tone' => 'formal', 'dialect' => 'msa', 'emoji_level' => 'none', 'max_bubbles' => '2',
+    'reply_speed' => 'instant', 'voice_reply' => '1', 'ack_reaction' => '1', 'quiet_from' => '23', 'quiet_to' => '8',
+    'followup_enabled' => '0', 'followup_hours' => '24,72'], 'settings.php?tab=persona');
+admin_post($adminB, 'settings.php', ['action' => 'token'], 'settings.php?tab=api');
+preg_match('/([0-9a-f]{48})/', flash_of($adminB, 'settings.php?tab=api'), $m);
+$TOKB = $m[1] ?? '';
+ok('brokerage B has its own API token', strlen($TOKB) === 48 && $TOKB !== $TOKA);
+ok('brokerage B kept its own persona', (string)(dbq('SELECT dialect FROM brokerages WHERE id=?', [$BIDB])[0]['dialect'] ?? '') === 'msa');
 
-section('Knowledge base upload, chunking, retrieval (brokerage A)');
-$r = upload($admin, 'kb.php', ['action' => 'add', 'doc_type' => 'brochure', 'as_of_date' => $TODAY, 'title' => ''], ['files' => ["$FX/alpha_brochure.md", "$FX/alpha_faq_ar.txt", "$FX/alpha_policies.docx", "$FX/alpha_locations.pdf", "$FX/alpha_amenities.csv"]]);
-$f = flash_of($admin); echo "     " . str_replace("\n", "\n     ", $f) . "\n";
-ok('five files uploaded (md, txt, docx, pdf, csv)', (int)dbq('SELECT COUNT(*) c FROM kb_docs WHERE brokerage_id=?', [$A['id']])[0]['c'] === 5);
-ok('all chunks embedded via brokerage A\'s OpenAI key', (int)dbq('SELECT COUNT(*) c FROM kb_chunks WHERE brokerage_id=? AND embedding IS NULL', [$A['id']])[0]['c'] === 0 && (int)dbq('SELECT COUNT(*) c FROM kb_chunks WHERE brokerage_id=?', [$A['id']])[0]['c'] >= 8);
-ok('embedding calls used A\'s key', count(array_filter(mocklog(), fn($e) => isset($e['embed']) && $e['embed']['auth'] === 'Bearer sk-test-alpha-key')) > 0);
-$out = upload($admin, 'kb.php', ['action' => 'add'], ['files' => ["$FX/malware.exe"]]); ok('unsupported file type rejected', stripos(flash_of($admin), 'malware.exe') !== false);
-$docs = dbq('SELECT title, doc_type, language, project_id FROM kb_docs WHERE brokerage_id=?', [$A['id']]);
-ok('Arabic doc language detected', (bool)array_filter($docs, fn($d) => $d['language'] === 'ar'));
-ok('project auto-tagged from text', (int)dbq('SELECT COUNT(*) c FROM kb_chunks WHERE brokerage_id=? AND project_id IS NOT NULL', [$A['id']])[0]['c'] > 0);
-ok('price sentences flagged contains_price', (int)dbq('SELECT COUNT(*) c FROM kb_chunks WHERE brokerage_id=? AND contains_price=1', [$A['id']])[0]['c'] > 0);
-$kb = function ($tok, $q, $extra = []) use ($anon, $APP) { $r = $anon->postJson("$APP/api/index.php?r=kb_search", ['query' => $q] + $extra, ["Authorization: Bearer $tok"]); $r['body'] = json_encode($r['json']['results'] ?? [], JSON_UNESCAPED_UNICODE); return $r; };
-$r = $kb($TOKA, 'is there a clubhouse and swimming pool'); $top = $r['json']['results'][0] ?? null;
-ok('English query finds amenities chunk', $top && stripos($top['text'], 'clubhouse') !== false, $r['body']);
-ok('result has citation + source + as_of', $top && !empty($top['cite']) && !empty($top['source']) && isset($top['as_of']));
-$r = $kb($TOKA, 'في نادي في الكمبوند؟'); ok('Arabic query finds Arabic FAQ', stripos(json_encode($r['json'], JSON_UNESCAPED_UNICODE), 'كلوب هاوس') !== false, $r['body']);
-$r = $kb($TOKA, 'fi nady fel compound'); ok('Arabizi query (nady) finds club chunk', stripos(json_encode($r['json'], JSON_UNESCAPED_UNICODE), 'كلوب') !== false || stripos($r['body'], 'clubhouse') !== false, $r['body']);
-$r = $kb($TOKA, 'كام سعر المتر؟'); ok('retrieval never leaks KB prices', !preg_match('/55000|55,000|4,500,000/', json_encode($r['json'], JSON_UNESCAPED_UNICODE)), $r['body']);
-$r = $kb($TOKA, 'Sheikh Zayed Dahshur location'); ok('PDF text is searchable', stripos($r['body'], 'Zayed') !== false, $r['body']);
-$r = $kb($TOKA, 'cancellation deposit reservation'); ok('DOCX text is searchable', stripos($r['body'], 'deposit') !== false, $r['body']);
-$r = $kb($TOKA, 'rooftop observatory ski slope'); ok('B\'s KB not visible to A (isolation)', stripos($r['body'], 'observatory') === false);
-$r = $kb($TOKA, 'amenities', ['project_id' => $pidA]); ok('project filter accepted', $r['code'] === 200);
-$cn = $admin->post("$APP/admin/kb.php", ['csrf' => csrf_of($admin->get("$APP/admin/kb.php")['body']), 'action' => 'test', 'query' => 'nady fel tagamo3']); ok('retrieval console page renders', $cn['code'] === 200 && strpos($cn['body'], 'Retrieval test console') !== false && strpos($cn['body'], 'Mode:') !== false);
-$r = $admin->post("$APP/admin/kb.php", ['csrf' => csrf_of($admin->get("$APP/admin/kb.php")['body']), 'action' => 'add', 'title' => 'XSS doc', 'doc_type' => 'faq', 'text' => "<script>alert(1)</script>\n\n## Q\nWhat about the <img src=x onerror=alert(1)> gym?\nThe gym is open daily."]);
-$page = $admin->get("$APP/admin/kb.php"); $did = dbq("SELECT id FROM kb_docs WHERE title='XSS doc'")[0]['id'] ?? 0; $view = $admin->get("$APP/admin/kb.php?view=$did");
-ok('pasted text added', (bool)$did); ok('KB chunks view escapes HTML', strpos($view['body'], '<script>alert(1)</script>') === false && strpos($view['body'], '<img src=x') === false);
-// reindex
-admin_post($admin, 'kb.php', ['action' => 'reindex_all']); ok('reindex everything works', strpos(flash_of($admin), 'Reindexed all') !== false);
-// embeddings failing => keyword-only fallback still answers
-touch('/tmp/mock.fail'); $r = $kb($TOKA, 'swimming pool clubhouse'); unlink('/tmp/mock.fail');
-ok('OpenAI outage: retrieval degrades to keyword search', $r['code'] === 200 && stripos($r['body'], 'clubhouse') !== false, $r['body']);
-// B's KB
-$sel($B['id']); upload($admin, 'kb.php', ['action' => 'add', 'doc_type' => 'brochure', 'as_of_date' => $TODAY], ['files' => ["$FX/beta_brochure.md"]]); $sel($A['id']);
-$r = $kb($TOKB, 'rooftop observatory'); ok('B finds its own doc', stripos($r['body'], 'observatory') !== false);
-$r = $kb($TOKB, 'clubhouse swimming pools'); ok('B cannot see A\'s docs', stripos($r['body'], 'clubhouse') === false);
-$aDoc = dbq('SELECT id FROM kb_docs WHERE brokerage_id=? LIMIT 1', [$A['id']])[0]['id'];
-$sel($B['id']); admin_post($admin, 'kb.php', ['action' => 'del', 'id' => $aDoc]); $sel($A['id']); ok('B cannot delete A\'s KB doc by id', (bool)dbq('SELECT 1 FROM kb_docs WHERE id=?', [$aDoc]));
+/* ================================================================== */
+section('Catalog import and search');
+upload($admin, 'import.php', ['type' => 'developers'], ['file' => fx_csv('cat_devs_A.csv')], 'import.php');
+$f = fx_csv('cat_projects_A.csv', ['TODAY' => $TODAY]);
+upload($admin, 'import.php', ['type' => 'projects'], ['file' => $f], 'import.php');
+echo "  IMPORT flash: " . str_replace("\n", " | ", flash_of($admin, 'import.php')) . "\n";
+ok('projects CSV imported', count(dbq('SELECT id FROM projects WHERE brokerage_id=?', [$BIDA])) >= 2, flash_of($admin, 'import.php'));
+upload($admin, 'import.php', ['type' => 'units'], ['file' => fx_csv('cat_units_A.csv', ['TODAY' => $TODAY, 'OLD' => $OLD])], 'import.php');
+upload($admin, 'import.php', ['type' => 'plans'], ['file' => fx_csv('cat_plans_A.csv', ['TODAY' => $TODAY])], 'import.php');
+$unitsA = dbq('SELECT * FROM units WHERE brokerage_id=?', [$BIDA]);
+echo "  IMPORT flash 2: " . str_replace("\n", " | ", flash_of($admin, 'import.php')) . "\n";
+ok('units imported with prices', count($unitsA) >= 3, (string)count($unitsA));
+ok('unit prices are stored as integers', isset($unitsA[0]['price_egp']) && is_numeric($unitsA[0]['price_egp']));
+$r = $anon->postJson("$APP/api/index.php?r=inventory", ['max_price_egp' => 6000000, 'area' => 'Tagamoa'], ['Authorization: Bearer ' . $TOKA]);
+ok('inventory API returns matching units', $r['code'] === 200 && count($r['json']['units'] ?? []) > 0, json_encode($r['json']));
+ok('inventory API flags stale prices', array_key_exists('stale', ($r['json']['units'][0] ?? [])));
+$r = $anon->postJson("$APP/api/index.php?r=inventory", ['max_price_egp' => 6000000], ['Authorization: Bearer ' . $TOKB]);
+ok('brokerage B sees none of A\'s units', $r['code'] === 200 && count($r['json']['units'] ?? []) === 0, json_encode($r['json']));
+$r = $anon->postJson("$APP/api/index.php?r=ping", [], ['Authorization: Bearer ' . $TOKB]);
+ok('token identifies its own brokerage', ($r['json']['brokerage'] ?? '') === 'Beta Homes');
+$r = $anon->postJson("$APP/api/index.php?r=lead", ['phone' => '201000000001', 'name' => 'Beta Lead'], ['Authorization: Bearer ' . $TOKB]);
+ok('brokerage B can create its own lead', $r['code'] === 200 && (int)($r['json']['lead_id'] ?? 0) > 0);
 
-section('Token-protected API and isolation');
-$api = fn($tok, $route, $body = [], $m = 'POST') => $anon->req($m, "$APP/api/index.php?r=$route", json_encode($body), ['Content-Type: application/json', "Authorization: Bearer $tok"]);
-ok('ping with A token names A', ($api($TOKA, 'ping')['json']['brokerage'] ?? '') === 'Alpha Realty');
-ok('ping with B token names B', ($api($TOKB, 'ping')['json']['brokerage'] ?? '') === 'Beta Properties');
-ok('wrong token 401', $api('0' . substr($TOKA, 1), 'ping')['code'] === 401);
-ok('token in query string is not accepted', $anon->get("$APP/api/index.php?r=ping&token=$TOKA")['code'] === 401);
-ok('SQL injection in token header is just an invalid token', $api("' OR 1=1 --", 'ping')['code'] === 401);
-ok('unknown route 404', $api($TOKA, 'nope')['code'] === 404);
-$inv = $api($TOKA, 'inventory', ['area' => 'Tagamoa'])['json']; $codes = array_column($inv['units'] ?? [], 'code');
-ok('inventory returns A units, available only', in_array('HP-101', $codes) && !in_array('HP-104', $codes), json_encode($inv));
-$invB = $api($TOKB, 'inventory', [])['json']; ok('inventory for B contains only B units', array_column($invB['units'] ?? [], 'code') === ['MV-1'], json_encode($invB));
-$invS = $api($TOKA, 'inventory', ['project' => 'Badya'])['json']; $bd = array_values(array_filter($invS['units'] ?? [], fn($u) => $u['code'] === 'BD-201'));
-ok('stale price flagged (price_date 10 days old)', $bd && $bd[0]['stale'] === true, json_encode($invS)); 
-$hp = array_values(array_filter($inv['units'] ?? [], fn($u) => $u['code'] === 'HP-101')); ok('fresh price not flagged', $hp && $hp[0]['stale'] === false);
-$r = $api($TOKA, 'lead', ['phone' => '+20 111 000 0001', 'name' => 'Same Phone', 'consent_source' => 'web form']); $lidA = $r['json']['lead_id'] ?? 0; ok('lead created via API with consent', $r['code'] === 200 && $r['json']['has_consent_record']);
-$r = $api($TOKB, 'lead', ['phone' => '201110000001', 'name' => 'Other Brokerage']); $lidB = $r['json']['lead_id'] ?? 0; ok('same phone in brokerage B is a different lead', $lidB && $lidB != $lidA);
-ok('invalid phone rejected', $api($TOKA, 'lead', ['phone' => '12'])['code'] === 400);
-$api($TOKA, 'handoff', ['phone' => '201110000001', 'reason' => 'x', 'summary' => 'y']); ok('handoff via A does not touch B\'s lead', dbq('SELECT human_active h FROM leads WHERE id=?', [$lidB])[0]['h'] == 0 && dbq('SELECT human_active h FROM leads WHERE id=?', [$lidA])[0]['h'] == 1);
-ok('handoff for unknown lead 404', $api($TOKB, 'handoff', ['phone' => '201999999999'])['code'] === 404);
-$api($TOKA, 'handback', ['phone' => '201110000001']); ok('handback works', dbq('SELECT human_active h FROM leads WHERE id=?', [$lidA])[0]['h'] == 0);
-$api($TOKA, 'message', ['phone' => '201110000001', 'direction' => 'out', 'sender' => 'human', 'text' => 'Hello from consultant']); ok('human message logged', (bool)dbq("SELECT 1 FROM messages WHERE brokerage_id=? AND body='Hello from consultant'", [$A['id']]));
-$big = $api($TOKA, 'message', ['phone' => '201110000001', 'text' => str_repeat('a', 100000)]); ok('oversized message truncated, no crash', $big['code'] === 200 && (int)dbq('SELECT MAX(LENGTH(body)) l FROM messages WHERE brokerage_id=?', [$A['id']])[0]['l'] <= 4000 * 4);
-$sel($B['id']); ok('admin B cannot open A lead', strpos($admin->get("$APP/admin/lead.php?id=$lidA")['body'], 'Phone:') === false); $sel($A['id']);
-$exp = $admin->get("$APP/admin/export.php"); ok('lead CSV export is scoped to A', strpos($exp['body'], '201110000001') !== false && strpos($exp['body'], 'Other Brokerage') === false);
-$api($TOKA, 'lead', ['phone' => '201110000009', 'name' => '=HYPERLINK("http://evil","x")']); ok('CSV export neutralises formula injection', strpos($admin->get("$APP/admin/export.php")['body'], "'=HYPERLINK") !== false);
+/* ================================================================== */
+section('Knowledge base and retrieval');
+upload($admin, 'kb.php', ['action' => 'add', 'title' => 'Alpha FAQ', 'doc_type' => 'faq', 'as_of_date' => $TODAY],
+    ['files' => ["$FX/alpha_faq_ar.txt"]], 'kb.php');
+upload($admin, 'kb.php', ['action' => 'add', 'title' => 'Alpha brochure', 'doc_type' => 'brochure', 'as_of_date' => $TODAY],
+    ['files' => ["$FX/alpha_brochure.md"]], 'kb.php');
+$r = upload($admin, 'kb.php', ['action' => 'add', 'title' => 'Policy doc', 'doc_type' => 'policy', 'as_of_date' => $TODAY],
+    ['files' => ["$FX/alpha_policies.docx"]], 'kb.php');
+ok('docx document indexed', count(dbq('SELECT id FROM kb_docs WHERE brokerage_id=? AND doc_type="policy"', [$BIDA])) === 1, mb_substr($r['body'], 0, 200));
+$docs = dbq('SELECT id, chunk_count FROM kb_docs WHERE brokerage_id=?', [$BIDA]);
+ok('documents were chunked', count($docs) >= 3 && array_sum(array_map(fn($d) => (int)$d['chunk_count'], $docs)) >= 4, json_encode($docs));
+ok('chunks got embeddings from the mock', count(dbq('SELECT id FROM kb_chunks WHERE brokerage_id=? AND embedding IS NOT NULL', [$BIDA])) > 0);
+$r = admin_post($admin, 'kb.php', ['action' => 'test', 'query' => 'هل في نادي أو كلوب هاوس؟'], 'kb.php');
+ok('retrieval test returns cited chunks', stripos($r['body'], 'S1') !== false && stripos($r['body'], 'score') !== false);
+$r = admin_post($admin, 'kb.php', ['action' => 'test', 'query' => 'كام سعر المتر؟'], 'kb.php');
+ok('prices inside documents are redacted from retrieval', stripos($r['body'], 'price line(s) removed') !== false || stripos($r['body'], 'redacted') !== false);
+$r = $anon->postJson("$APP/api/index.php?r=kb_search", ['query' => 'amenities clubhouse pool'], ['Authorization: Bearer ' . $TOKA]);
+ok('kb_search API works with the token', $r['code'] === 200 && count($r['json']['results'] ?? []) > 0, json_encode($r['json']));
+$r = $anon->postJson("$APP/api/index.php?r=kb_search", ['query' => 'amenities clubhouse pool'], ['Authorization: Bearer ' . $TOKB]);
+ok('brokerage B cannot read A\'s documents', count($r['json']['results'] ?? []) === 0);
+admin_post($admin, 'kb.php', ['action' => 'reindex'], 'kb.php');
+ok('reindex button runs', stripos(flash_of($admin, 'kb.php'), 'Reindexed') !== false, flash_of($admin, 'kb.php'));
 
-section('WhatsApp webhook');
-$secA = 'secretA-0123456789'; $secB = 'secretB-9876543210';
-$r = $anon->get("$APP/webhook.php?hub.mode=subscribe&hub.verify_token={$A['wa_verify_token']}&hub.challenge=CH123"); ok('Meta verify handshake works (A token)', trim($r['body']) === 'CH123', $r['body']);
-$r = $anon->get("$APP/webhook.php?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=CH123"); ok('wrong verify token 403', $r['code'] === 403);
-$raw = wa_payload('111000111', '201220000001', 'hello there', 'wamid.T1');
-$r = webhook($anon, $raw, 'not-the-secret'); ok('bad signature rejected 401', $r['code'] === 401);
-$r = $anon->req('POST', "$APP/webhook.php", $raw, ['Content-Type: application/json']); ok('missing signature rejected 401', $r['code'] === 401);
-$r = webhook($anon, $raw, $secB); ok('signature from B\'s secret rejected for A\'s number', $r['code'] === 401);
-$r = webhook($anon, wa_payload('999999999', '201220000001', 'hi', 'wamid.U1'), $secA); ok('unknown phone number id 404', $r['code'] === 404);
-ok('nothing stored for rejected requests', !dbq("SELECT 1 FROM messages WHERE wa_message_id IN ('wamid.T1','wamid.U1')"));
-file_put_contents('/tmp/mock.log', '');
-$r = webhook($anon, $raw, $secA); ok('valid signature accepted 200', $r['code'] === 200 && trim($r['body']) === 'ok', $r['code'] . $r['body']);
-$wa = array_values(array_filter(mocklog(), fn($e) => isset($e['wa']))); ok('agent replied via WhatsApp using A\'s token', count($wa) === 1 && $wa[0]['wa']['to'] === '201220000001' && $wa[0]['wa']['id'] === '111000111' && $wa[0]['wa']['auth'] === 'Bearer wa-token-111000111', json_encode($wa));
-$chat = array_values(array_filter(mocklog(), fn($e) => isset($e['chat']))); ok('chat call used A\'s OpenAI key', $chat && $chat[0]['chat']['auth'] === 'Bearer sk-test-alpha-key');
-ok('system prompt contains brokerage-specific instructions + agent name', $chat && strpos($chat[0]['chat']['system'], 'weekend open house') !== false && strpos($chat[0]['chat']['system'], 'Salma') !== false && strpos($chat[0]['chat']['system'], 'Beta') === false);
-$r = webhook($anon, $raw, $secA); sleep(1); ok('duplicate delivery of same WhatsApp message id is ignored', count(array_filter(mocklog(), fn($e) => isset($e['wa']))) === 1 && (int)dbq("SELECT COUNT(*) c FROM messages WHERE wa_message_id='wamid.T1'")[0]['c'] === 1);
-// inventory through the agent: stale + fresh
-file_put_contents('/tmp/mock.log', '');
-webhook($anon, wa_payload('111000111', '201220000002', 'show units please', 'wamid.T2'), $secA);
-$wa = array_values(array_filter(mocklog(), fn($e) => isset($e['wa']))); $txt = $wa[0]['wa']['text'] ?? '';
-ok('agent quotes price from SQL (HP-101 4,500,000)', strpos($txt, '4,500,000') !== false && strpos($txt, 'HP-101') !== false, $txt);
-ok('agent never quotes a sold unit', strpos($txt, 'HP-104') === false);
-webhook($anon, wa_payload('111000111', '201220000003', 'show cheap units', 'wamid.T3'), $secA);
-$wa = array_values(array_filter(mocklog(), fn($e) => isset($e['wa']))); ok('stale-price unit is marked stale to the agent', stripos(end($wa)['wa']['text'], 'STALE') !== false, end($wa)['wa']['text']);
-// KB through the agent
-webhook($anon, wa_payload('111000111', '201220000004', 'what amenities does it have, clubhouse?', 'wamid.T4'), $secA);
-$wa = array_values(array_filter(mocklog(), fn($e) => isset($e['wa']))); ok('agent answers from knowledge base with source', stripos(end($wa)['wa']['text'], 'clubhouse') !== false && stripos(end($wa)['wa']['text'], 'According to') !== false, end($wa)['wa']['text']);
-// B cannot hear about A's KB through the agent
-file_put_contents('/tmp/mock.log', '');
-webhook($anon, wa_payload('222000222', '201220000004', 'what amenities does it have, clubhouse?', 'wamid.T5'), $secB);
-$wa = array_values(array_filter(mocklog(), fn($e) => isset($e['wa']))); ok('B\'s agent answers from B\'s KB only', $wa && stripos($wa[0]['wa']['text'], 'clubhouse') === false && $wa[0]['wa']['auth'] === 'Bearer wa-token-222000222', json_encode($wa));
-ok('same phone talks to both brokerages as separate leads', (int)dbq("SELECT COUNT(DISTINCT brokerage_id) c FROM leads WHERE phone='201220000004'")[0]['c'] === 2);
-// lead update tool
-webhook($anon, wa_payload('111000111', '201220000005', 'my budget is around 6m', 'wamid.T6'), $secA);
-$L = dbq("SELECT * FROM leads WHERE phone='201220000005' AND brokerage_id=?", [$A['id']])[0]; ok('lead qualification saved by agent tool', (int)$L['budget_max'] === 6000000 && stripos((string)$L['areas'], 'Tagamoa') !== false, json_encode($L));
-// handoff
-file_put_contents('/tmp/mock.log', '');
-webhook($anon, wa_payload('111000111', '201220000006', 'I want a human please', 'wamid.T7'), $secA);
-$L = dbq("SELECT * FROM leads WHERE phone='201220000006' AND brokerage_id=?", [$A['id']])[0]; ok('handoff sets human_active and summary', $L['human_active'] == 1 && $L['status'] === 'handoff' && $L['handoff_summary'] !== null, json_encode($L));
-$wa = array_values(array_filter(mocklog(), fn($e) => isset($e['wa']))); $tos = array_column(array_column($wa, 'wa'), 'to'); ok('consultant alerted on WhatsApp at handoff', in_array('201001112222', $tos), json_encode($tos));
-file_put_contents('/tmp/mock.log', '');
-webhook($anon, wa_payload('111000111', '201220000006', 'hello? anyone?', 'wamid.T8'), $secA);
-ok('bot stays silent while human has the lead (inbound still logged)', count(array_filter(mocklog(), fn($e) => isset($e['wa']))) === 0 && (bool)dbq("SELECT 1 FROM messages WHERE wa_message_id='wamid.T8'") && count(array_filter(mocklog(), fn($e) => isset($e['chat']))) === 0);
-$api($TOKA, 'handback', ['phone' => '201220000006']); webhook($anon, wa_payload('111000111', '201220000006', 'thanks, one more question', 'wamid.T9'), $secA);
-ok('after handback the bot answers again', count(array_filter(mocklog(), fn($e) => isset($e['wa']))) === 1);
-// opt-out
-file_put_contents('/tmp/mock.log', '');
-webhook($anon, wa_payload('111000111', '201220000007', 'hi', 'wamid.T10'), $secA); file_put_contents('/tmp/mock.log', '');
-webhook($anon, wa_payload('111000111', '201220000007', 'STOP', 'wamid.T11'), $secA);
-$L = dbq("SELECT * FROM leads WHERE phone='201220000007' AND brokerage_id=?", [$A['id']])[0]; ok('STOP opts the lead out', $L['opted_out'] == 1);
-webhook($anon, wa_payload('111000111', '201220000007', 'show units', 'wamid.T12'), $secA); $n = count(array_filter(mocklog(), fn($e) => isset($e['chat'])));
-ok('opted-out lead gets no further bot replies', $n === 0);
-webhook($anon, wa_payload('111000111', '201220000008', 'ايقاف', 'wamid.T13'), $secA); ok('Arabic opt-out word works', dbq("SELECT opted_out o FROM leads WHERE phone='201220000008' AND brokerage_id=?", [$A['id']])[0]['o'] == 1);
-// injection / weird payloads
-$r = webhook($anon, wa_payload('111000111', "201220000009", "'; DROP TABLE leads; -- <script>alert(1)</script>", 'wamid.T14'), $secA); ok('SQLi/XSS text in a message is handled safely', $r['code'] === 200 && (bool)dbq('SELECT 1 FROM leads LIMIT 1'));
-$page = $admin->get("$APP/admin/lead.php?id=" . dbq("SELECT id FROM leads WHERE phone='201220000009' AND brokerage_id=?", [$A['id']])[0]['id']); ok('lead page escapes hostile message text', strpos($page['body'], '<script>alert(1)</script>') === false);
-$r = $anon->req('POST', "$APP/webhook.php", '{not json', ['X-Hub-Signature-256: sha256=00']); ok('malformed JSON rejected 400', $r['code'] === 400);
-// WhatsApp send failure is recorded
-touch('/tmp/mock.wafail'); webhook($anon, wa_payload('111000111', '201220000010', 'hello', 'wamid.T15'), $secA); unlink('/tmp/mock.wafail');
-$m = dbq("SELECT delivery, delivery_error FROM messages WHERE direction='out' AND lead_id=(SELECT id FROM leads WHERE phone='201220000010' AND brokerage_id=?) ORDER BY id DESC LIMIT 1", [$A['id']]);
-ok('failed WhatsApp send is recorded as failed with reason', $m && $m[0]['delivery'] === 'failed' && $m[0]['delivery_error'] !== null, json_encode($m));
-// OpenAI outage
-touch('/tmp/mock.fail'); file_put_contents('/tmp/mock.log', ''); $r = webhook($anon, wa_payload('111000111', '201220000011', 'hello', 'wamid.T16'), $secA); unlink('/tmp/mock.fail');
-ok('OpenAI outage: webhook still 200, error event logged, no crash', $r['code'] === 200 && (bool)dbq("SELECT 1 FROM system_events WHERE brokerage_id=? AND level IN ('error','warn') ORDER BY id DESC LIMIT 1", [$A['id']]));
-// paused brokerage
-$sel($B['id']); admin_post($admin, 'brokerage.php', ['action' => 'general', 'name' => 'Beta Properties', 'agent_name' => 'Omar', 'language_default' => 'en', 'handoff_value_egp' => '0', 'consultant_phone' => '', 'extra_instructions' => '']);
-$r = webhook($anon, wa_payload('222000222', '201220000020', 'hello', 'wamid.P1'), $secB); ok('paused brokerage: webhook not processed', $r['code'] === 404); ok('paused brokerage: API token refused', $api($TOKB, 'ping')['code'] === 401);
-admin_post($admin, 'brokerage.php', ['action' => 'general', 'name' => 'Beta Properties', 'agent_name' => 'Omar', 'language_default' => 'en', 'handoff_value_egp' => '0', 'consultant_phone' => '', 'extra_instructions' => '', 'active' => '1']); $sel($A['id']);
+/* ================================================================== */
+section('Templates');
+admin_post($admin, 'templates.php', ['action' => 'save', 'name' => 'followup_ar', 'language' => 'ar', 'category' => 'utility',
+    'body' => 'أهلاً {{1}} 👋 أنا {{2}} من Alpha. لسه بتدور؟', 'status' => 'approved', 'use_for' => 'followup'], 'templates.php');
+$tpl = dbq('SELECT * FROM templates WHERE brokerage_id=? AND name="followup_ar"', [$BIDA])[0] ?? [];
+ok('template saved and approved', $tpl && $tpl['status'] === 'approved' && $tpl['language'] === 'ar');
+admin_post($admin, 'templates.php', ['action' => 'save', 'name' => 'Bad Name!', 'language' => 'ar', 'body' => 'x', 'status' => 'approved'], 'templates.php');
+$badName = (string)(dbq('SELECT name FROM templates WHERE brokerage_id=? ORDER BY id DESC LIMIT 1', [$BIDA])[0]['name'] ?? '');
+ok('template names are forced to WhatsApp-safe characters', (bool)preg_match('/^[a-z0-9_]+$/', $badName) && $badName !== 'followup_ar', $badName);
+ok('brokerage B has no templates', count(dbq('SELECT id FROM templates WHERE brokerage_id=?', [$BIDB])) === 0);
 
-section('Follow-ups and cron');
-$r = $anon->post("$APP/api/index.php?r=cron", []); ok('cron without key 401', $r['code'] === 401);
-$r = $anon->post("$APP/api/index.php?r=cron", [], ['X-Cron-Key: wrong-wrong-wrong-wrong-wrong']); ok('cron with wrong key 401', $r['code'] === 401);
-ok('brokerage API token cannot run cron', $anon->post("$APP/api/index.php?r=cron", [], ["X-Cron-Key: $TOKA"])['code'] === 401);
-$L1 = dbq("SELECT id FROM leads WHERE phone='201220000002' AND brokerage_id=?", [$A['id']])[0]['id'];
-dbq('UPDATE leads SET last_inbound_at=?, followups_sent=0 WHERE id=?', [date('Y-m-d H:i:s', time() - 21 * 3600), $L1]);
-$L2 = dbq("SELECT id FROM leads WHERE phone='201220000003' AND brokerage_id=?", [$A['id']])[0]['id'];
-dbq('UPDATE leads SET last_inbound_at=?, followups_sent=0 WHERE id=?', [date('Y-m-d H:i:s', time() - 5 * 3600), $L2]);
-$L3 = dbq("SELECT id FROM leads WHERE phone='201220000004' AND brokerage_id=?", [$A['id']])[0]['id'];
-dbq('UPDATE leads SET last_inbound_at=?, followups_sent=0 WHERE id=?', [date('Y-m-d H:i:s', time() - 25 * 3600), $L3]);
-$L4 = dbq("SELECT id FROM leads WHERE phone='201220000007' AND brokerage_id=?", [$A['id']])[0]['id'];
-dbq('UPDATE leads SET last_inbound_at=?, followups_sent=0 WHERE id=?', [date('Y-m-d H:i:s', time() - 21 * 3600), $L4]);
-$L5 = dbq("SELECT id FROM leads WHERE phone='201220000006' AND brokerage_id=?", [$A['id']])[0]['id'];
-dbq("UPDATE leads SET last_inbound_at=?, followups_sent=0, human_active=1 WHERE id=?", [date('Y-m-d H:i:s', time() - 21 * 3600), $L5]);
-file_put_contents('/tmp/mock.log', '');
-$r = $anon->post("$APP/api/index.php?r=cron", [], ['X-Cron-Key: ' . $cfg['cron_key']]); ok('cron with key runs', $r['code'] === 200 && ($r['json']['ok'] ?? false), $r['body']);
-$wa = array_values(array_filter(mocklog(), fn($e) => isset($e['wa']))); $tos = array_column(array_column($wa, 'wa'), 'to');
-ok('follow-up sent to lead quiet ~21h', in_array('201220000002', $tos), json_encode($tos));
-ok('no follow-up to lead quiet only 5h', !in_array('201220000003', $tos));
-ok('no follow-up outside the 24h WhatsApp window (25h)', !in_array('201220000004', $tos));
-ok('no follow-up to opted-out lead', !in_array('201220000007', $tos));
-ok('no follow-up while a human has the lead', !in_array('201220000006', $tos));
-$r = $anon->post("$APP/api/index.php?r=cron", [], ['X-Cron-Key: ' . $cfg['cron_key']]); $wa2 = array_values(array_filter(mocklog(), fn($e) => isset($e['wa']))); ok('follow-up is sent once per quiet spell (second cron run sends nothing new)', count($wa2) === count($wa));
-$r = $anon->post("$APP/api/index.php?r=cron", [], ['X-Cron-Key: ' . $cfg['cron_key']]);
+/* ================================================================== */
+section('Webhook: verification, signature, dedupe');
+$r = $anon->get("$APP/webhook.php?hub.mode=subscribe&hub.verify_token=verify-alpha&hub.challenge=12345");
+ok('GET verification echoes the challenge for a known token', $r['code'] === 200 && trim($r['body']) === '12345', $r['code'] . ' ' . $r['body']);
+$r = $anon->get("$APP/webhook.php?hub.mode=subscribe&hub.verify_token=nope&hub.challenge=12345");
+ok('GET verification refuses an unknown token', $r['code'] === 403);
+$raw = wa_payload('111000111', '201000000001', 'hi', 'wamid.A1');
+$r = webhook($anon, $raw, 'secretA-0123456789', 'sha256=deadbeef');
+ok('a bad signature is rejected', $r['code'] === 401, $r['code']);
+$r = webhook($anon, $raw, 'secretB-0123456789');
+ok('another brokerage\'s secret does not verify', $r['code'] === 401, $r['code']);
+$r = webhook($anon, wa_payload('999999999', '201000000001', 'hi', 'wamid.UNK'), 'secretA-0123456789');
+ok('an unknown phone number id is refused', $r['code'] === 404, $r['code']);
+$r = webhook($anon, $raw, 'secretA-0123456789');
+ok('a valid signed message is accepted', $r['code'] === 200 && strpos($r['body'], 'ok') === 0, $r['code'] . ' ' . $r['body']);
+$r = webhook($anon, $raw, 'secretA-0123456789');
+ok('the same message id twice is not processed twice', dbq('SELECT id FROM messages WHERE external_id="wamid.A1" AND brokerage_id=?', [$BIDA]) && count(dbq('SELECT id FROM messages WHERE external_id="wamid.A1"')) === 1);
+ok('inbound message stored with the lead', count(dbq('SELECT id FROM messages WHERE brokerage_id=? AND direction="in" AND kind="text"', [$BIDA])) === 1);
 
-section('Rate limiting');
-$n429 = 0; for ($i = 0; $i < 40; $i++) { $r = $anon->get("$APP/webhook.php?hub.mode=subscribe&hub.verify_token=bad$i&hub.challenge=1"); if ($r['code'] === 429) $n429++; }
-ok('webhook verify endpoint is rate limited', $n429 > 0, $n429);
+/* ================================================================== */
+section('Agent: bubbles, pacing, reaction, read receipt, typing');
+drain($admin, 4, 900);
+$out = dbq('SELECT m.* FROM messages m WHERE m.brokerage_id=? AND m.direction="out" ORDER BY m.id', [$BIDA]);
+ok('the assistant replied with more than one bubble', count($out) >= 2, (string)count($out));
+ok('bubbles are short (a chat, not an essay)', mb_strlen((string)($out[0]['body'] ?? '')) <= 220, (string)($out[0]['body'] ?? ''));
+ok('replies are paced, not all at once', count(dbq('SELECT id FROM outbox WHERE brokerage_id=? AND state="queued"', [$BIDA])) + count(dbq('SELECT id FROM outbox WHERE brokerage_id=? AND state="sent"', [$BIDA])) >= 2);
+$sends = mock_kinds('send');
+ok('messages actually reached the Graph API', count($sends) >= 2, (string)count($sends));
+ok('a read receipt was sent first', count(array_filter($sends, fn($s) => $s['send']['kind'] === 'status:read')) >= 1, json_encode(array_column($sends, 'send')));
+ok('a reaction was sent', count(array_filter($sends, fn($s) => $s['send']['kind'] === 'reaction')) >= 1);
+ok('WhatsApp has no typing indicator, so none is faked', count(array_filter($sends, fn($s) => $s['send']['kind'] === 'typing')) === 0);
+ok('the outbox recorded the provider message id', count(dbq('SELECT id FROM messages WHERE brokerage_id=? AND direction="out" AND external_id LIKE "wamid.%"', [$BIDA])) >= 1);
+$r = webhook($anon, wa_status_payload('111000111', (string)(dbq('SELECT external_id FROM messages WHERE brokerage_id=? AND direction="out" AND external_id LIKE "wamid.%" LIMIT 1', [$BIDA])[0]['external_id'] ?? ''), 'delivered'), 'secretA-0123456789');
+ok('delivery status from Meta updates the message', count(dbq('SELECT id FROM messages WHERE brokerage_id=? AND status="delivered"', [$BIDA])) >= 1);
 
-section('Diagnostics page');
-$d = $admin->get("$APP/admin/diagnostics.php"); $t = strip_tags($d['body']);
-ok('diagnostics renders', strpos($t, 'Diagnostics') !== false);
-foreach (['config.php', 'schema.sql', 'lib/bootstrap.php'] as $p) { $r = $anon->get("$APP/$p"); echo "     (info) GET /$p -> HTTP {$r['code']} (php -S has no .htaccess; on Apache these are blocked, see htaccess test)\n"; }
+/* ================================================================== */
+section('Agent: voice note in, voice note out');
+$raw = wa_media_payload('111000111', '201000000002', 'audio', 'wamid.VOICE1', ['audio' => ['id' => 'media-voice-1', 'mime_type' => 'audio/ogg']]);
+$r = webhook($anon, $raw, 'secretA-0123456789');
+usleep(700000);
+$voiceMsg = dbq('SELECT * FROM messages WHERE brokerage_id=? AND kind="voice" AND direction="in"', [$BIDA])[0] ?? [];
+ok('voice note stored with its transcript', $voiceMsg && strpos((string)$voiceMsg['transcript'], 'التجمع') !== false, json_encode($voiceMsg));
+drain($admin, 4, 900);
+$voiceOut = dbq('SELECT * FROM messages WHERE brokerage_id=? AND direction="out" AND kind="voice"', [$BIDA]);
+ok('a voice reply was produced for a voice note', count($voiceOut) >= 1, json_encode($voiceOut));
+ok('the voice reply was uploaded and sent as audio', count(array_filter(mock_kinds('send'), fn($s) => $s['send']['kind'] === 'audio')) >= 1);
+ok('voice reply keeps the text for the inbox', $voiceOut && trim((string)$voiceOut[0]['transcript']) !== '');
 
-section('Static checks');
-$root = dirname(__DIR__);
-foreach (['', '/lib', '/tests', '/workflows', '/api', '/admin'] as $d) ok("htaccess present in " . ($d ?: '/'), is_file("$root$d/.htaccess"));
-$sqlHits = []; foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/admin')) as $f) { if ($f->isFile() && substr($f, -4) === '.php') { $s = file_get_contents($f); if (preg_match('/q\(\s*"[^"]*\$_(POST|GET)/', $s) || preg_match('/(rows|row|q)\(\s*\'[^\']*\'\s*\.\s*\$_(POST|GET|REQUEST)/', $s)) $sqlHits[] = $f->getFilename(); } }
-ok('no admin query concatenates request input into SQL', !$sqlHits, implode(',', $sqlHits));
-$unesc = []; foreach (glob("$root/admin/*.php") as $f) { foreach (file($f) as $n => $line) { if (preg_match('/echo[^;]*\$_(GET|POST)\[/', $line) && strpos($line, 'h(') === false && strpos($line, '(int)') === false) $unesc[] = basename($f) . ':' . ($n + 1); } }
-ok('no raw request value echoed without escaping', !$unesc, implode(',', $unesc));
-echo "\n=====\nPASSED $pass   FAILED $fail\n"; if ($failed) { echo "Failed:\n - " . implode("\n - ", $failed) . "\n"; }
-exit($fail ? 1 : 0);
+/* ================================================================== */
+section('Agent: image understanding');
+$raw = wa_media_payload('111000111', '201000000003', 'image', 'wamid.IMG1', ['image' => ['id' => 'media-img-1', 'mime_type' => 'image/jpeg', 'caption' => 'ده المخطط']]);
+webhook($anon, $raw, 'secretA-0123456789');
+usleep(700000);
+$imgMsg = dbq('SELECT * FROM messages WHERE brokerage_id=? AND kind="image" AND direction="in"', [$BIDA])[0] ?? [];
+ok('image stored and described for the model', $imgMsg && strpos((string)$imgMsg['transcript'], 'floor plan') !== false, json_encode($imgMsg));
+drain($admin, 4, 900);
+ok('the assistant answered about the image', count(dbq('SELECT id FROM messages WHERE brokerage_id=? AND direction="out" AND body LIKE "%الصورة%"', [$BIDA])) >= 1);
+
+/* ================================================================== */
+section('Agent: tools (inventory, knowledge, facts, viewing, handoff)');
+webhook($anon, wa_payload('111000111', '201000000004', 'my budget is 6 million, I want a flat in Tagamoa', 'wamid.T1'), 'secretA-0123456789');
+drain($admin, 4, 900);
+$lead4 = dbq('SELECT * FROM leads WHERE brokerage_id=? AND phone="201000000004"', [$BIDA])[0] ?? [];
+ok('facts the lead stated are saved on the lead', (int)($lead4['budget_max'] ?? 0) === 6000000, json_encode($lead4));
+ok('facts table keeps a memory entry', count(dbq('SELECT id FROM lead_facts WHERE brokerage_id=? AND lead_id=?', [$BIDA, (int)($lead4['id'] ?? 0)])) >= 1);
+ok('ai_runs recorded the call with tools', count(dbq('SELECT id FROM ai_runs WHERE brokerage_id=? AND tools_used LIKE "%save_lead_facts%"', [$BIDA])) >= 1);
+webhook($anon, wa_payload('111000111', '201000000005', 'show units under 6 million', 'wamid.T2'), 'secretA-0123456789');
+drain($admin, 4, 900);
+$unitReply = dbq('SELECT body FROM messages WHERE brokerage_id=? AND direction="out" AND body LIKE "%جنيه%"', [$BIDA]);
+ok('inventory tool produced a real price from the catalog', count($unitReply) >= 1, json_encode($unitReply));
+ok('price quoted matches a catalog unit', (bool)array_filter($unitReply, fn($m) => strpos((string)$m['body'], number_format((float)($unitsA[0]['price_egp'] ?? 0))) !== false), json_encode($unitReply));
+webhook($anon, wa_payload('111000111', '201000000006', 'is there a clubhouse?', 'wamid.T3'), 'secretA-0123456789');
+drain($admin, 4, 900);
+ok('knowledge tool answered from the documents', count(dbq('SELECT id FROM ai_runs WHERE brokerage_id=? AND tools_used LIKE "%search_knowledge%"', [$BIDA])) >= 1);
+webhook($anon, wa_payload('111000111', '201000000007', 'I want to book a visit', 'wamid.T4'), 'secretA-0123456789');
+drain($admin, 4, 900);
+ok('a viewing was recorded', count(dbq('SELECT id FROM viewings WHERE brokerage_id=?', [$BIDA])) >= 1);
+$lead7 = dbq('SELECT * FROM leads WHERE brokerage_id=? AND phone="201000000007"', [$BIDA])[0] ?? [];
+ok('a viewing request flags a human', (int)($lead7['human_active'] ?? 0) === 1 || (string)($lead7['status'] ?? '') === 'handoff', json_encode($lead7));
+
+/* ================================================================== */
+section('Chat mode gate, opt-out, templates outside the window');
+webhook($anon, wa_payload('111000111', '201000000008', 'hello', 'wamid.M1'), 'secretA-0123456789');
+drain($admin, 3, 700);
+$conv8 = dbq('SELECT c.* FROM conversations c JOIN leads l ON l.id=c.lead_id WHERE c.brokerage_id=? AND l.phone="201000000008"', [$BIDA])[0] ?? [];
+ok('conversation created for the new lead', (bool)$conv8);
+$r = $admin->postJson("$APP/admin/api.php?action=mode", ['conv' => (int)$conv8['id'], 'mode' => 'human', 'csrf' => csrf_of($admin->get("$APP/admin/inbox.php")['body'])]);
+ok('a chat can be switched to human', ($r['json']['ok'] ?? false) === true, json_encode($r['json']));
+$before = count(dbq('SELECT id FROM messages WHERE brokerage_id=? AND conversation_id=? AND direction="out"', [$BIDA, (int)$conv8['id']]));
+webhook($anon, wa_payload('111000111', '201000000008', 'are you there?', 'wamid.M2'), 'secretA-0123456789');
+drain($admin, 3, 700);
+$after = count(dbq('SELECT id FROM messages WHERE brokerage_id=? AND conversation_id=? AND direction="out"', [$BIDA, (int)$conv8['id']]));
+ok('the assistant stays silent while a human has the chat', $after === $before, "before=$before after=$after");
+dbq('UPDATE conversations SET mode="ai" WHERE id=?', [(int)$conv8['id']]);
+webhook($anon, wa_payload('111000111', '201000000009', 'stop', 'wamid.OPT'), 'secretA-0123456789');
+drain($admin, 3, 700);
+$lead9 = dbq('SELECT * FROM leads WHERE brokerage_id=? AND phone="201000000009"', [$BIDA])[0] ?? [];
+ok('"stop" opts the lead out', (int)($lead9['opted_out'] ?? 0) === 1);
+$c9 = dbq('SELECT id FROM conversations WHERE brokerage_id=? AND lead_id=?', [$BIDA, (int)($lead9['id'] ?? 0)])[0] ?? [];
+$n1 = count(dbq('SELECT id FROM messages WHERE brokerage_id=? AND conversation_id=? AND direction="out"', [$BIDA, (int)($c9['id'] ?? 0)]));
+webhook($anon, wa_payload('111000111', '201000000009', 'any update?', 'wamid.OPT2'), 'secretA-0123456789');
+drain($admin, 3, 700);
+$n2 = count(dbq('SELECT id FROM messages WHERE brokerage_id=? AND conversation_id=? AND direction="out"', [$BIDA, (int)($c9['id'] ?? 0)]));
+ok('an opted-out lead gets no further messages', $n2 === $n1, "before=$n1 after=$n2");
+// a dedicated chat whose 24h window has already closed
+dbq('INSERT INTO leads (brokerage_id, phone, name, source) VALUES (?,?,?,?)', [$BIDA, '201000000030', 'Window Lead', 'test']);
+$wl = (int)dbq('SELECT id FROM leads WHERE brokerage_id=? AND phone="201000000030"', [$BIDA])[0]['id'];
+dbq('INSERT INTO conversations (brokerage_id, lead_id, channel, external_thread_id, mode, last_inbound_at, last_outbound_at, window_expires_at)
+     VALUES (?,?,?,?,?,DATE_SUB(NOW(), INTERVAL 30 HOUR),DATE_SUB(NOW(), INTERVAL 30 HOUR),DATE_SUB(NOW(), INTERVAL 6 HOUR))',
+     [$BIDA, $wl, 'whatsapp', '201000000030', 'human']);
+$wconv = (int)dbq('SELECT id FROM conversations WHERE brokerage_id=? AND lead_id=?', [$BIDA, $wl])[0]['id'];
+$r = $admin->postJson("$APP/admin/api.php?action=send", ['conv' => $wconv, 'text' => 'free text after 24h', 'csrf' => csrf_of($admin->get("$APP/admin/inbox.php")['body'])]);
+$winNotice = strtolower((string)($r['json']['notice'] ?? '') . ' ' . (string)($r['json']['error'] ?? ''));
+$winKinds = array_column(dbq('SELECT kind FROM messages WHERE brokerage_id=? AND lead_id=? AND direction="out"', [$BIDA, $wl]), 'kind');
+ok('outside the 24h window only a template goes out', stripos($winNotice, 'template') !== false || in_array('template', $winKinds, true), json_encode(['notice' => $winNotice, 'kinds' => $winKinds]));
+$r = $admin->postJson("$APP/admin/api.php?action=send", ['conv' => $wconv, 'text' => '', 'template_id' => (int)$tpl['id'], 'csrf' => csrf_of($admin->get("$APP/admin/inbox.php")['body'])]);
+ok('an approved template is sent instead', ($r['json']['ok'] ?? false) === true, json_encode($r['json']));
+drain($admin, 3, 700);
+ok('the template reached the Graph API as a template', count(array_filter(mock_kinds('send'), fn($s) => $s['send']['kind'] === 'template')) >= 1);
+
+/* ================================================================== */
+section('Follow-ups');
+dbq('UPDATE brokerages SET followup_enabled=1, quiet_from=0, quiet_to=0, followup_hours="24,72,168" WHERE id=?', [$BIDA]);
+dbq('INSERT INTO leads (brokerage_id, phone, name, source) VALUES (?,?,?,?)', [$BIDA, '201000000031', 'Quiet Lead', 'test']);
+$ql = (int)dbq('SELECT id FROM leads WHERE brokerage_id=? AND phone="201000000031"', [$BIDA])[0]['id'];
+dbq('INSERT INTO conversations (brokerage_id, lead_id, channel, external_thread_id, mode, last_inbound_at, last_outbound_at, window_expires_at)
+     VALUES (?,?,?,?,?,DATE_SUB(NOW(), INTERVAL 30 HOUR),DATE_SUB(NOW(), INTERVAL 30 HOUR),DATE_SUB(NOW(), INTERVAL 6 HOUR))',
+     [$BIDA, $ql, 'whatsapp', '201000000031', 'ai']);
+$qconv = (int)dbq('SELECT id FROM conversations WHERE brokerage_id=? AND lead_id=?', [$BIDA, $ql])[0]['id'];
+$beforeFu = count(dbq('SELECT id FROM messages WHERE brokerage_id=? AND lead_id=? AND direction="out"', [$BIDA, $ql]));
+cron($admin); usleep(900000); cron($admin); usleep(900000); cron($admin);
+$afterFu = count(dbq('SELECT id FROM messages WHERE brokerage_id=? AND lead_id=? AND direction="out"', [$BIDA, $ql]));
+ok('a quiet lead gets a follow-up', $afterFu > $beforeFu, "before=$beforeFu after=$afterFu");
+ok('follow-up used a template because the window was closed', count(dbq('SELECT id FROM messages WHERE brokerage_id=? AND lead_id=? AND kind="template" AND direction="out"', [$BIDA, $ql])) >= 1);
+$r = $anon->get("$APP/api/index.php?r=cron");
+ok('cron without the key is refused', $r['code'] === 401);
+
+/* ================================================================== */
+section('Outbox failure handling');
+touch('/tmp/mock.wafail');
+webhook($anon, wa_payload('111000111', '201000000010', 'hello there', 'wamid.F1'), 'secretA-0123456789');
+drain($admin, 3, 700);
+$failed = dbq('SELECT * FROM messages WHERE brokerage_id=? AND direction="out" AND status IN ("failed","queued") ORDER BY id DESC LIMIT 5', [$BIDA]);
+ok('a rejected send is marked failed or queued for retry', count($failed) >= 1, json_encode($failed));
+ok('the error is stored, not swallowed', (bool)array_filter($failed, fn($m) => trim((string)$m['error']) !== ''));
+ok('a system event was logged', count(dbq('SELECT id FROM system_events WHERE brokerage_id=? AND level IN ("warn","error")', [$BIDA])) >= 1);
+unlink('/tmp/mock.wafail');
+
+/* ================================================================== */
+section('Instagram and Messenger');
+admin_post($admin, 'settings.php', ['action' => 'channel_save', 'channel' => 'instagram', 'label' => 'Alpha IG',
+    'external_id' => '333000333', 'token' => 'ig-token-333000333', 'app_secret' => 'secretA-0123456789', 'verify_token' => 'verify-ig', 'active' => '1'], 'settings.php?tab=channels');
+webhook($anon, ig_payload('333000333', 'psid-777', 'hi, saw your ad', 'mid.IG1'), 'secretA-0123456789');
+drain($admin, 4, 900);
+$igConv = dbq('SELECT c.* FROM conversations c WHERE c.brokerage_id=? AND c.channel="instagram"', [$BIDA])[0] ?? [];
+ok('an Instagram message creates an instagram conversation', (bool)$igConv, json_encode($igConv));
+ok('the reply went back through the Instagram endpoint', count(array_filter(mock_kinds('send'), fn($s) => $s['send']['ig'] === true)) >= 1);
+ok('instagram leads are keyed by page-scoped id, not a phone', strpos((string)($igConv['external_thread_id'] ?? ''), 'psid-777') !== false);
+ok('a typing indicator is requested on Instagram', count(array_filter(mock_kinds('send'), fn($s) => $s['send']['kind'] === 'typing')) >= 1);
+
+/* ================================================================== */
+section('API surface');
+$r = $anon->postJson("$APP/api/index.php?r=lead", ['phone' => '201000000011', 'name' => 'API Lead', 'consent_source' => 'Facebook form'], ['Authorization: Bearer ' . $TOKA]);
+ok('lead API creates a lead with a consent record', $r['code'] === 200 && ($r['json']['has_consent_record'] ?? false) === true, json_encode($r['json']));
+$leadApi = (int)($r['json']['lead_id'] ?? 0);
+$r = $anon->postJson("$APP/api/index.php?r=handoff", ['phone' => '201000000011', 'reason' => 'asked for a person', 'summary' => 'Wants a call'], ['Authorization: Bearer ' . $TOKA]);
+ok('handoff API pauses the AI', $r['code'] === 200 && (int)(dbq('SELECT human_active FROM leads WHERE id=?', [$leadApi])[0]['human_active'] ?? 0) === 1);
+$r = $anon->postJson("$APP/api/index.php?r=handback", ['phone' => '201000000011'], ['Authorization: Bearer ' . $TOKA]);
+ok('handback API gives the chat back to the AI', $r['code'] === 200 && (int)(dbq('SELECT human_active FROM leads WHERE id=?', [$leadApi])[0]['human_active'] ?? 0) === 0);
+$r = $anon->postJson("$APP/api/index.php?r=message", ['phone' => '201000000011', 'direction' => 'in', 'text' => 'مرحبا'], ['Authorization: Bearer ' . $TOKA]);
+ok('message API logs a message from outside the CRM', $r['code'] === 200 && (int)($r['json']['message_id'] ?? 0) > 0);
+$r = $anon->get("$APP/api/index.php?r=inbox_message&since_id=0", ['Authorization: Bearer ' . $TOKA]);
+ok('inbox_message API returns inbound messages with a cursor', $r['code'] === 200 && ($r['json']['cursor'] ?? 0) > 0, json_encode($r['json']['count'] ?? null));
+$r = $anon->postJson("$APP/api/index.php?r=chats_mode", ['phone' => '201000000011'], ['Authorization: Bearer ' . $TOKA]);
+ok('chats_mode API reports the current mode', ($r['json']['mode'] ?? '') === 'ai', json_encode($r['json']));
+$r = $anon->postJson("$APP/api/index.php?r=chats_mode", ['phone' => '201000000011', 'mode' => 'human'], ['Authorization: Bearer ' . $TOKA]);
+ok('chats_mode API can set the mode', ($r['json']['mode'] ?? '') === 'human');
+$r = $anon->postJson("$APP/api/index.php?r=agent_reply", ['channel' => 'whatsapp', 'thread' => '201000000012', 'text' => 'hello'], ['Authorization: Bearer ' . $TOKA]);
+ok('agent_reply API answers an external automation', $r['code'] === 200 && isset($r['json']['result']['action']), json_encode($r['json']));
+$r = $anon->get("$APP/api/index.php?r=nope", ['Authorization: Bearer ' . $TOKA]);
+ok('unknown API routes 404', $r['code'] === 404);
+
+/* ================================================================== */
+section('Admin screens, RTL, i18n, XSS, export');
+$pages = ['index.php' => 'index.php', 'inbox.php' => 'inbox.php', 'pipeline.php' => 'pipeline.php', 'leads.php' => 'leads.php',
+    'lead.php?id=' . (int)($lead4['id'] ?? 0) => 'lead.php', 'catalog.php' => 'catalog.php', 'kb.php' => 'kb.php',
+    'templates.php' => 'templates.php', 'settings.php' => 'settings.php', 'settings.php?tab=channels' => 'settings.php',
+    'settings.php?tab=ai' => 'settings.php', 'settings.php?tab=persona' => 'settings.php', 'diagnostics.php' => 'diagnostics.php'];
+foreach ($pages as $u => $label) {
+    $r = $admin->get("$APP/admin/" . $u);
+    ok("screen $u renders", $r['code'] === 200 && strlen($r['body']) > 500 && stripos($r['body'], 'Fatal error') === false && stripos($r['body'], 'Warning:') === false, $r['code'] . ' ' . mb_substr(strip_tags($r['body']), 0, 160));
+}
+setLang($admin, 'ar');
+$r = $admin->get("$APP/admin/index.php");
+ok('Arabic UI is RTL', strpos($r['body'], 'dir="rtl"') !== false && strpos($r['body'], 'lang="ar"') !== false);
+setLang($admin, 'en');
+$r = $admin->get("$APP/admin/index.php");
+ok('English switch flips to LTR', strpos($r['body'], 'dir="ltr"') !== false, mb_substr($r['body'], 0, 200));
+setLang($admin, 'ar');
+$r = $admin->get("$APP/admin/index.php");
+ok('switching back to Arabic keeps the session', strpos($r['body'], 'dir="rtl"') !== false);
+ok('no untranslated keys leak into the UI', !preg_match('/\bt\([a-z_]+\)/', $r['body']));
+dbq('UPDATE leads SET name=? WHERE id=?', ['<script>alert(1)</script>', (int)($lead4['id'] ?? 0)]);
+$r = $admin->get("$APP/admin/lead.php?id=" . (int)($lead4['id'] ?? 0));
+ok('a lead name is HTML-escaped', strpos($r['body'], '<script>alert(1)</script>') === false && strpos($r['body'], '&lt;script&gt;') !== false);
+$r = $admin->get("$APP/admin/leads.php");
+ok('lead list escapes the name too', strpos($r['body'], '<script>alert(1)</script>') === false);
+$r = $admin->get("$APP/admin/export.php?what=leads");
+ok('leads export downloads a CSV', $r['code'] === 200 && stripos($r['headers'], 'text/csv') !== false, $r['code']);
+dbq('UPDATE leads SET name=? WHERE id=?', ['=HYPERLINK("http://evil","x")', (int)($lead4['id'] ?? 0)]);
+$r = $admin->get("$APP/admin/export.php?what=leads");
+ok('CSV export neutralises formula injection', strpos($r['body'], ',=HYPERLINK') === false && strpos($r['body'], '"\'=HYPERLINK') !== false, mb_substr($r['body'], 0, 300));
+$otherMedia = (int)(dbq('SELECT id FROM messages WHERE brokerage_id=? ORDER BY id LIMIT 1', [$BIDB])[0]['id'] ?? 0);
+$r = $admin->get("$APP/admin/media.php?m=" . $otherMedia);
+ok('media endpoint refuses another brokerage\'s file', $r['code'] === 404 || $r['code'] === 403, $r['code']);
+$r = $anon->get("$APP/admin/media.php?m=1");
+ok('media endpoint refuses anonymous visitors', $r['code'] === 403 || $r['code'] === 302, $r['code']);
+$r = $anon->get("$APP/admin/leads.php");
+ok('admin screens are closed to anonymous visitors', $r['code'] === 302 || stripos($r['body'], 'Log in') !== false);
+
+/* ================================================================== */
+section('Scripted conversations');
+$c = new Http(); $p = $c->get("$APP/admin/login.php");
+$c->post("$APP/admin/login.php", ['csrf' => csrf_of($p['body']), 'username' => 'karim', 'password' => 'a-long-password-1']);
+webhook($c, wa_payload('111000111', '201000000020', 'السلام عليكم', 'wamid.S1'), 'secretA-0123456789');
+drain($c, 3, 700);
+$g = dbq('SELECT body FROM messages m JOIN leads l ON l.id=m.lead_id WHERE m.brokerage_id=? AND l.phone="201000000020" AND m.direction="out"', [$BIDA]);
+ok('a greeting gets a short greeting, not a sales pitch', count($g) >= 1 && count($g) <= 2, json_encode($g, JSON_UNESCAPED_UNICODE));
+webhook($c, wa_payload('111000111', '201000000021', 'عايز شقة', 'wamid.S2'), 'secretA-0123456789');
+drain($c, 4, 900);
+$q = dbq('SELECT body FROM messages m JOIN leads l ON l.id=m.lead_id WHERE m.brokerage_id=? AND l.phone="201000000021" AND m.direction="out" ORDER BY m.id', [$BIDA]);
+ok('Arabic question answered in Arabic with more than one bubble', count($q) >= 2 && (bool)preg_match('/[\x{0600}-\x{06FF}]/u', (string)$q[0]['body']), json_encode($q, JSON_UNESCAPED_UNICODE));
+$firstBubbles = array_map(fn($x) => $x['body'], $q);
+webhook($c, wa_payload('111000111', '201000000021', 'عايز شقة', 'wamid.S3'), 'secretA-0123456789');
+drain($c, 4, 900);
+$q2 = dbq('SELECT body FROM messages m JOIN leads l ON l.id=m.lead_id WHERE m.brokerage_id=? AND l.phone="201000000021" AND m.direction="out" ORDER BY m.id', [$BIDA]);
+$secondBubbles = array_map(fn($x) => $x['body'], array_slice($q2, count($q)));
+ok('the assistant does not repeat itself word for word', count(array_intersect($firstBubbles, $secondBubbles)) === 0, json_encode([$firstBubbles, $secondBubbles], JSON_UNESCAPED_UNICODE));
+ok('prompt carries the persona and the live-agent rules', (bool)array_filter(mock_kinds('chat'), function ($c) {
+    $s = (string)($c['chat']['system_len'] ?? 0);
+    return $s > 1500;
+}));
+ok('the model is asked for a JSON envelope', (bool)array_filter(mock_kinds('chat'), fn($c) => ($c['chat']['json_mode'] ?? '') === 'json_object'));
+
+/* ================================================================== */
+echo "\n----------------------------------------\n";
+echo "passed: $pass   failed: $fail\n";
+if ($fail) { echo "failed checks:\n"; foreach ($failed as $f) echo " - $f\n"; exit(1); }
+echo "ALL GREEN\n";

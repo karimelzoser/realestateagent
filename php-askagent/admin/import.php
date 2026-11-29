@@ -1,15 +1,18 @@
 <?php
-require __DIR__ . '/../lib/admin.php';
+declare(strict_types=1);
+require_once __DIR__ . '/../lib/pipeline.php';
+admin_boot();
+if (!admin_exists()) { header('Location: install.php'); exit; }
 require_login();
-$b = need_brokerage(); $bid = (int)$b['id'];
+$b = need_brokerage();
+$bid = (int)$b['id'];
 
 $specs = [
-  'developers' => ['cols' => ['name', 'notes'], 'req' => ['name'], 'sample' => ["Palm Hills,Premium developer", "Emaar Misr,"]],
-  'projects'   => ['cols' => ['developer', 'name', 'area', 'delivery_date', 'description'], 'req' => ['name'], 'sample' => ["Palm Hills,Badya,6 October,2029,Mixed-use compound"]],
-  'units'      => ['cols' => ['project', 'code', 'type', 'bedrooms', 'size_sqm', 'price_egp', 'price_date', 'status'], 'req' => ['project', 'code', 'price_egp', 'price_date'], 'sample' => ["Badya,A-101,apartment,2,120,6500000,2026-11-29,available"]],
-  'plans'      => ['cols' => ['project', 'name', 'down_payment_pct', 'years', 'installment_freq', 'notes', 'price_date'], 'req' => ['project', 'name', 'price_date'], 'sample' => ["Badya,10% down 8 years,10,8,quarterly,,2026-11-29"]],
+    'developers' => ['cols' => ['name', 'notes'], 'req' => ['name'], 'sample' => ["Palm Hills,Premium developer", "Emaar Misr,"]],
+    'projects'   => ['cols' => ['developer', 'name', 'area', 'delivery_date', 'description'], 'req' => ['name'], 'sample' => ["Palm Hills,Badya,6 October,2029,Mixed-use compound"]],
+    'units'      => ['cols' => ['project', 'code', 'type', 'bedrooms', 'size_sqm', 'price_egp', 'price_date', 'status'], 'req' => ['project', 'code', 'price_egp', 'price_date'], 'sample' => ["Badya,A-101,apartment,2,120,6500000," . date('Y-m-d') . ",available"]],
+    'plans'      => ['cols' => ['project', 'name', 'down_payment_pct', 'years', 'installment_freq', 'notes', 'price_date'], 'req' => ['project', 'name', 'price_date'], 'sample' => ["Badya,10% down 8 years,10,8,quarterly,, " . date('Y-m-d')]],
 ];
-
 if (isset($_GET['template']) && isset($specs[$_GET['template']])) {
     $t = $_GET['template'];
     header('Content-Type: text/csv; charset=utf-8');
@@ -17,28 +20,27 @@ if (isset($_GET['template']) && isset($specs[$_GET['template']])) {
     echo "\xEF\xBB\xBF" . implode(',', $specs[$t]['cols']) . "\n" . implode("\n", $specs[$t]['sample']) . "\n";
     exit;
 }
-
 function lookup_project(int $bid, string $name): ?int {
     $r = row('SELECT id FROM projects WHERE brokerage_id=? AND name=?', [$bid, $name]);
     return $r ? (int)$r['id'] : null;
 }
-
 function valid_date(string $d): bool { $x = DateTime::createFromFormat('Y-m-d', $d); return $x && $x->format('Y-m-d') === $d; }
 
 $report = null;
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $type = $_POST['type'] ?? '';
-    if (!isset($specs[$type])) { flash('Pick a type.', 'err'); header('Location: import.php'); exit; }
+    check_csrf();
+    $type = post('type');
+    if (!isset($specs[$type])) { set_flash('Pick a type.', 'err'); header('Location: import.php'); exit; }
     $spec = $specs[$type];
     $errors = []; $ok = 0;
     $fh = isset($_FILES['file']) && is_uploaded_file($_FILES['file']['tmp_name']) ? fopen($_FILES['file']['tmp_name'], 'r') : false;
-    if (!$fh) { flash('No file uploaded.', 'err'); header('Location: import.php'); exit; }
+    if (!$fh) { set_flash('No file uploaded.', 'err'); header('Location: import.php'); exit; }
     $first = fgets($fh); rewind($fh);
     if (strncmp((string)$first, "\xEF\xBB\xBF", 3) === 0) fread($fh, 3);
     $header = fgetcsv($fh);
     $header = array_map(fn($c) => strtolower(trim((string)$c)), $header ?: []);
     $missing = array_diff($spec['req'], $header);
-    if ($missing) { $errors[] = 'Header is missing columns: ' . implode(', ', $missing); }
+    if ($missing) $errors[] = 'Header is missing columns: ' . implode(', ', $missing);
     else {
         db()->beginTransaction();
         try {
@@ -52,9 +54,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (count($errors) > 100) break;
                 $n = count($errors);
                 $project = null;
-                if (in_array('project', $spec['cols'], true)) {
-                    $project = lookup_project($bid, $d['project'] ?? '');
-                    if (!$project && ($d['project'] ?? '') !== '') $errors[] = "Line $line: project '" . $d['project'] . "' not found. Import projects first.";
+                if (in_array('project', $spec['cols'], true) && ($d['project'] ?? '') !== '') {
+                    $project = lookup_project($bid, $d['project']);
+                    if (!$project) $errors[] = "Line $line: project '" . $d['project'] . "' not found. Import projects first.";
                 }
                 if ($type === 'units') {
                     if (!ctype_digit($d['price_egp'] ?? '')) $errors[] = "Line $line: price_egp must be a whole number (no commas).";
@@ -64,7 +66,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($type === 'plans' && !valid_date($d['price_date'] ?? '')) $errors[] = "Line $line: price_date must be YYYY-MM-DD.";
                 if (count($errors) > $n) continue;
                 if ($type === 'developers') {
-                    q('INSERT INTO developers (brokerage_id, name, notes) VALUES (?,?,?) ON DUPLICATE KEY UPDATE notes=VALUES(notes)', [$bid, $d['name'], $d['notes'] ?? null ?: null]);
+                    q('INSERT INTO developers (brokerage_id, name, notes) VALUES (?,?,?) ON DUPLICATE KEY UPDATE notes=VALUES(notes)', [$bid, $d['name'], ($d['notes'] ?? '') ?: null]);
                 } elseif ($type === 'projects') {
                     $dev = null;
                     if (($d['developer'] ?? '') !== '') {
@@ -87,23 +89,57 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 $ok++;
             }
-            if ($errors) { db()->rollBack(); } else { db()->commit(); }
+            if ($errors) db()->rollBack(); else db()->commit();
         } catch (Throwable $e) {
             if (db()->inTransaction()) db()->rollBack();
             $errors[] = 'Database error: ' . $e->getMessage();
         }
     }
     fclose($fh);
-    $report = $errors ? ['err', "Nothing was imported (all-or-nothing). Fix these and upload again:\n" . implode("\n", array_slice($errors, 0, 100))]
-                      : ['ok', "Imported $ok rows into $type."];
+    if ($errors) set_flash("Nothing was imported (all-or-nothing). Fix these and upload again:\n" . implode("\n", array_slice($errors, 0, 60)), 'err');
+    else { set_flash("Imported $ok rows into $type."); activity($bid, null, (int)admin_user()['id'], 'import', "Imported $ok $type rows"); }
+    header('Location: import.php'); exit;
 }
 
-page_head('CSV import');
-echo '<h2>CSV import</h2>';
-if ($report) echo '<div class="flash ' . $report[0] . '">' . nl2br(h($report[1])) . '</div>';
-echo '<p>Order: developers, projects, units, plans. All-or-nothing: any bad line cancels the whole file. UTF-8 CSV, header row required. Re-importing a unit code or project name updates it.</p><table><tr><th>Type</th><th>Columns</th><th>Template</th></tr>';
-foreach ($specs as $t => $s) echo '<tr><td>' . $t . '</td><td>' . h(implode(', ', $s['cols'])) . '<br><span class="muted">required: ' . h(implode(', ', $s['req'])) . '</span></td><td><a href="?template=' . $t . '">download</a></td></tr>';
-echo '</table><form method="post" enctype="multipart/form-data">' . csrf_field() . '<select name="type">';
-foreach ($specs as $t => $s) echo '<option>' . $t . '</option>';
-echo '</select> <input type="file" name="file" accept=".csv" required> <button>Import</button></form>';
-page_foot();
+ui_head(t('import_csv'), ['subtitle' => $b['name'], 'actions' => '<a class="btn btn-ghost" href="catalog.php">' . icon('catalog', 15) . ' ' . h(t('catalog')) . '</a>']);
+?>
+<div class="grid" style="grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)">
+  <div class="card">
+    <div class="card-head"><h2><?= h(t('import_csv')) ?></h2></div>
+    <div class="card-body">
+      <form method="post" enctype="multipart/form-data">
+        <?= csrf_field() ?>
+        <div class="field"><label>What are you importing?</label>
+          <select class="select" name="type">
+            <?php foreach ($specs as $t => $s): ?><option value="<?= h($t) ?>"><?= h($t) ?></option><?php endforeach; ?>
+          </select></div>
+        <div class="drop" id="drop" style="margin-bottom:14px">
+          <?= icon('upload', 24) ?>
+          <p style="margin:8px 0 4px"><label class="link" for="file" style="cursor:pointer">Choose a CSV file</label> or drop it here</p>
+          <p class="muted" style="font-size:12px" id="file-label" data-empty="UTF-8, header row, comma separated"></p>
+          <input id="file" type="file" name="file" accept=".csv,text/csv" required style="display:none" data-file-label="file-label">
+        </div>
+        <button class="btn btn-primary btn-block"><?= h(t('import_csv')) ?></button>
+      </form>
+      <p class="hint muted" style="margin-top:12px">Order matters: developers → projects → units → plans. All-or-nothing: one bad line cancels the whole file. Re-importing a unit code or project name updates it.</p>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h2>Columns</h2></div>
+    <div class="card-body">
+      <table class="table">
+        <thead><tr><th>Type</th><th>Columns</th><th></th></tr></thead>
+        <tbody>
+        <?php foreach ($specs as $t => $s): ?>
+          <tr><td><b><?= h($t) ?></b></td>
+            <td style="font-size:12.5px"><?= h(implode(', ', $s['cols'])) ?><div class="muted">required: <?= h(implode(', ', $s['req'])) ?></div></td>
+            <td><a class="btn btn-sm btn-ghost" href="?template=<?= h($t) ?>"><?= icon('download', 13) ?></a></td></tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table>
+      <p class="hint muted" style="margin-top:10px">Prices and availability come only from these tables. Keep <b>price_date</b> current: older than <?= (int)cfg('stale_after_hours', 48) ?>h is flagged to the assistant as stale.</p>
+    </div>
+  </div>
+</div>
+
+<?php ui_foot(['csrf' => csrf()]); ?>

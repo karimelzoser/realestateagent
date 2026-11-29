@@ -1,30 +1,56 @@
 <?php
 declare(strict_types=1);
-require __DIR__ . '/../lib/admin.php';
+require_once __DIR__ . '/../lib/admin.php';
+
+admin_boot();
 if (!admin_exists()) { header('Location: install.php'); exit; }
+if (!empty($_SESSION['admin'])) { header('Location: index.php'); exit; }
+
 $err = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     check_csrf();
     $ip = client_ip();
-    $u = trim((string)($_POST['username'] ?? ''));
-    $ipOk = rate_hit('loginfail-check:' . $ip, 1000, 900) && (int)q('SELECT COUNT(*) FROM rate_hits WHERE bucket=? AND ts>?', ['loginfail:' . $ip, time() - 900])->fetchColumn() < 8
-         && (int)q('SELECT COUNT(*) FROM rate_hits WHERE bucket=? AND ts>?', ['loginfail:all', time() - 900])->fetchColumn() < 60;
-    if (!$ipOk) $err = 'Too many failed attempts. Try again in 15 minutes.';
-    else {
+    $failsRecent = (int)val('SELECT COUNT(*) FROM rate_hits WHERE bucket=? AND ts>?', ['login:' . $ip, time() - 600], 0);
+    if ($failsRecent >= 12) {
+        $err = t('too_many');
+    } else {
+        $u = post('username'); $p = (string)($_POST['password'] ?? '');
         $a = row('SELECT * FROM admins WHERE username=?', [$u]);
-        $hash = $a['password_hash'] ?? '$2y$10$abcdefghijklmnopqrstuuK0XnqGZ4gH0pQnqk3m4s6d0v8Xb6u9K'; // constant-time-ish when user is unknown
-        if ($a && password_verify((string)($_POST['password'] ?? ''), $hash)) {
+        if ($a && password_verify($p, (string)$a['password_hash'])) {
             session_regenerate_id(true);
-            $_SESSION['admin'] = (int)$a['id']; $_SESSION['last'] = time(); $_SESSION['csrf'] = bin2hex(random_bytes(16));
-            if (password_needs_rehash($a['password_hash'], PASSWORD_DEFAULT)) q('UPDATE admins SET password_hash=? WHERE id=?', [password_hash((string)$_POST['password'], PASSWORD_DEFAULT), $a['id']]);
-            header('Location: index.php'); exit;
+            $_SESSION['admin'] = (int)$a['id'];
+            $_SESSION['csrf'] = bin2hex(random_bytes(16));
+            $_SESSION['lang'] = in_array((string)$a['locale'], ['ar', 'en'], true) ? $a['locale'] : ui_lang();
+            $_SESSION['theme'] = in_array((string)$a['theme'], ['light', 'dark'], true) ? $a['theme'] : 'light';
+            q('UPDATE admins SET last_login_at=NOW() WHERE id=?', [(int)$a['id']]);
+            $b = row('SELECT id FROM brokerages ORDER BY id LIMIT 1');
+            if ($b) $_SESSION['bid'] = (int)$b['id'];
+            header('Location: index.php');
+            exit;
         }
-        q('INSERT INTO rate_hits (bucket, ts) VALUES (?,?),(?,?)', ['loginfail:' . $ip, time(), 'loginfail:all', time()]);
-        $err = 'Wrong username or password.';
+        rate_hit('login:' . $ip, 1000, 600);   // only failed attempts count towards the lockout
+        $err = t('wrong_login');
+        usleep(300000);
     }
 }
-?><!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Login</title></head>
-<body style="font:16px system-ui;max-width:320px;margin:80px auto"><h2>ASK CRM</h2>
-<?php if ($err) echo '<p style="color:#b00">' . h($err) . '</p>'; ?>
-<form method="post"><?= csrf_field() ?><input name="username" placeholder="Username" autofocus style="width:100%;padding:8px"><br><br>
-<input type="password" name="password" placeholder="Password" style="width:100%;padding:8px"><br><br><button style="padding:8px 16px">Log in</button></form></body></html>
+?><!doctype html>
+<html lang="<?= h(ui_lang()) ?>" dir="<?= h(ui_dir()) ?>" data-theme="light">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title><?= h(t('login')) ?> · ASK CRM</title>
+<link rel="stylesheet" href="../assets/app.css?v=<?= h(ASK_VERSION) ?>">
+<style>.auth{min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(1100px 600px at 15% -10%, color-mix(in srgb, var(--brand) 20%, transparent), transparent), var(--bg)}
+.auth-card{width:min(400px,100%);background:var(--surface);border:1px solid var(--border);border-radius:18px;box-shadow:var(--shadow-lg);padding:26px}</style>
+</head><body>
+<div class="auth"><div class="auth-card">
+  <div class="row" style="gap:10px;margin-bottom:20px">
+    <span class="brand-mark"><?= icon('building', 18) ?></span>
+    <div><h1 style="font-size:17px">ASK CRM</h1><p class="muted" style="font-size:12px"><?= h(t('app_tagline')) ?></p></div>
+  </div>
+  <?php if ($err !== ''): ?><div class="toast toast-err"><?= icon('alert', 18) ?><div><?= h($err) ?></div></div><?php endif; ?>
+  <form method="post">
+    <?= csrf_field() ?>
+    <div class="field"><label for="u"><?= h(t('username')) ?></label><input class="input" id="u" name="username" required autofocus autocomplete="username"></div>
+    <div class="field"><label for="p"><?= h(t('password')) ?></label><input class="input" id="p" type="password" name="password" required autocomplete="current-password"></div>
+    <button class="btn btn-primary btn-block btn-lg" type="submit"><?= h(t('sign_in')) ?></button>
+  </form>
+  <p class="hint muted" style="margin-top:14px;text-align:center"><a class="link" href="?lang=<?= ui_lang() === 'ar' ? 'en' : 'ar' ?>"><?= ui_lang() === 'ar' ? 'English' : 'العربية' ?></a></p>
+</div></div></body></html>

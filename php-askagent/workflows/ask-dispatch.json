@@ -1,0 +1,99 @@
+{
+  "name": "ASK v3 - Dispatch (ManyChat / external bot -> assistant)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ask-dispatch",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "ask-v3-disp-hook",
+      "name": "Incoming message",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [ -240, 0 ],
+      "webhookId": "ask-v3-dispatch"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            { "id": "d1", "name": "channel", "value": "={{ ($json.body.channel || $json.channel || 'instagram') }}", "type": "string" },
+            { "id": "d2", "name": "thread", "value": "={{ String($json.body.thread || $json.body.psid || $json.body.subscriber_id || $json.thread || '') }}", "type": "string" },
+            { "id": "d3", "name": "text", "value": "={{ String($json.body.text || $json.body.message || $json.text || '') }}", "type": "string" },
+            { "id": "d4", "name": "name", "value": "={{ String($json.body.name || $json.body.first_name || '') }}", "type": "string" },
+            { "id": "d5", "name": "external_id", "value": "={{ String($json.body.message_id || $json.body.mid || '') }}", "type": "string" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ask-v3-disp-set",
+      "name": "Normalise",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [ 0, 0 ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://YOURDOMAIN.com/askagent/api/index.php?r=agent_reply",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer PASTE-YOUR-API-TOKEN" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ channel: $json.channel, thread: $json.thread, text: $json.text, name: $json.name, external_id: $json.external_id }) }}",
+        "options": { "timeout": 120000, "response": { "response": { "neverError": true } } }
+      },
+      "id": "ask-v3-disp-http",
+      "name": "Ask the assistant",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [ 240, 0 ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            { "id": "r1", "name": "reply", "value": "={{ ($json.result && $json.result.bubbles) ? $json.result.bubbles.join('\\n\\n') : '' }}", "type": "string" },
+            { "id": "r2", "name": "action", "value": "={{ ($json.result && $json.result.action) ? $json.result.action : 'error' }}", "type": "string" },
+            { "id": "r3", "name": "intent", "value": "={{ ($json.result && $json.result.intent) ? $json.result.intent : '' }}", "type": "string" },
+            { "id": "r4", "name": "handoff", "value": "={{ ($json.result && $json.result.handoff) ? true : false }}", "type": "boolean" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ask-v3-disp-shape",
+      "name": "Shape reply",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [ 480, 0 ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "ask-v3-disp-respond",
+      "name": "Answer the sender",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [ 720, 0 ]
+    }
+  ],
+  "connections": {
+    "Incoming message": { "main": [ [ { "node": "Normalise", "type": "main", "index": 0 } ] ] },
+    "Normalise": { "main": [ [ { "node": "Ask the assistant", "type": "main", "index": 0 } ] ] },
+    "Ask the assistant": { "main": [ [ { "node": "Shape reply", "type": "main", "index": 0 } ] ] },
+    "Shape reply": { "main": [ [ { "node": "Answer the sender", "type": "main", "index": 0 } ] ] }
+  },
+  "settings": { "executionOrder": "v1", "timezone": "Africa/Cairo" },
+  "pinData": {},
+  "active": false
+}

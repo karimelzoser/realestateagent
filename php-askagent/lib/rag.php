@@ -244,8 +244,6 @@ function chunk_csv(string $text, ?string $delim): array {
 /* =====================================================================
  * Embeddings (packed float32 in LONGBLOB) and vector math
  * ===================================================================== */
-function brokerage_openai_key(array $b): ?string { return dec_secret($b['openai_key_enc'] ?? null); }
-function openai_base(): string { return rtrim((string)cfg('openai_base_url', 'https://api.openai.com/v1'), '/'); }
 
 function embed_texts(array $b, array $texts): ?array {
     $key = brokerage_openai_key($b);
