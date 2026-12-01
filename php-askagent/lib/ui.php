@@ -160,14 +160,19 @@ function ui_head(string $title, array $opts = []): void {
         ['inbox.php', 'inbox', 'inbox', $unread],
         ['pipeline.php', 'pipeline', 'pipeline'],
         ['leads.php', 'leads', 'users'],
+        ['tasks.php', 'tasks', 'clock'],
         ['catalog.php', 'catalog', 'catalog'],
         ['kb.php', 'knowledge', 'book'],
         ['templates.php', 'templates', 'template'],
         ['ai.php', 'ai_control', 'activity'],
         ['brokerages.php', 'brokerages', 'building'],
         ['settings.php', 'settings', 'settings'],
+        ['team.php', 'team', 'user'],
         ['diagnostics.php', 'diagnostics', 'shield'],
     ];
+    $roleNow = (string)($user['role'] ?? 'owner');
+    if ($roleNow !== 'owner') $nav = array_values(array_filter($nav, fn($n) => $n[0] !== 'team.php'));
+    if ($roleNow === 'agent') $nav = array_values(array_filter($nav, fn($n) => in_array($n[0], ROLE_PAGES_AGENT, true)));
     echo '<!doctype html><html lang="' . h($lang) . '" dir="' . h($dir) . '" data-theme="' . h($theme) . '"><head><meta charset="utf-8">'
        . '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow">'
        . '<meta name="color-scheme" content="light dark"><title>' . h($title) . ' · ASK CRM</title>'

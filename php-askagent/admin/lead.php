@@ -36,6 +36,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header('Location: lead.php?id=' . $leadId); exit;
     }
     if ($action === 'delete' && $leadId) {
+        require_role(['owner', 'manager']);
         q('DELETE FROM leads WHERE id=? AND brokerage_id=?', [$leadId, $bid]);
         set_flash(t('deleted'));
         header('Location: leads.php'); exit;
@@ -159,6 +160,16 @@ ui_head($isNew ? t('new_lead') : (string)($lead['name'] ?: '+' . $lead['phone'])
           <div class="row" style="gap:8px;padding:6px 0;border-bottom:1px solid var(--border);font-size:12.5px">
             <?= icon('calendar', 13) ?><span><?= h(date('j M H:i', strtotime((string)$v['scheduled_at']))) ?></span><span class="spacer"></span><?= badge($v['status'], $v['status'] === 'confirmed' ? 'ok' : 'neutral') ?>
           </div>
+        <?php endforeach; ?>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Tasks</h2></div>
+      <div class="card-body">
+        <form method="post" action="tasks.php" class="row" style="gap:6px;flex-wrap:wrap"><?= csrf_field() ?><input type="hidden" name="action" value="add"><input type="hidden" name="lead_id" value="<?= (int)$lead['id'] ?>"><input type="hidden" name="back" value="lead">
+          <input class="input" name="title" placeholder="Call back, send brochure..." required style="flex:1;min-width:140px"><input class="input" type="datetime-local" name="due" style="max-width:190px"><button class="btn btn-sm btn-primary">Add</button></form>
+        <?php foreach (rows('SELECT t.*, a.display_name AS who FROM tasks t LEFT JOIN admins a ON a.id=t.admin_id WHERE t.brokerage_id=? AND t.lead_id=? AND t.done_at IS NULL ORDER BY t.due_at', [$bid, (int)$lead['id']]) as $tk): ?>
+          <div style="font-size:12.5px;padding:5px 0"><?= h($tk['title']) ?> <span class="muted">· <?= h($tk['who'] ?: 'unassigned') ?><?= $tk['due_at'] ? ' · ' . h(date('j M H:i', strtotime((string)$tk['due_at']))) : '' ?></span></div>
         <?php endforeach; ?>
       </div>
     </div>

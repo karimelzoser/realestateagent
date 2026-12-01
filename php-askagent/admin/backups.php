@@ -5,6 +5,7 @@ require_once __DIR__ . '/../lib/backup.php';
 admin_boot();
 if (!admin_exists()) { header('Location: install.php'); exit; }
 require_login();
+require_role(['owner']);
 $me = admin_user();
 $b = need_brokerage();
 if (($me['role'] ?? '') !== 'owner') { http_response_code(403); exit('Owners only.'); }

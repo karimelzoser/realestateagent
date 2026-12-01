@@ -103,7 +103,7 @@ if ($ran) {
                     'brand_color' => "VARCHAR(9) NOT NULL DEFAULT '#0f766e'",
                     'logo_url' => 'VARCHAR(300) NULL',
                     'dispatch_url' => 'VARCHAR(300) NULL',
-                    'action_modes' => 'TEXT NULL', 'intake_auto_contact' => 'TINYINT(1) NOT NULL DEFAULT 0',
+                    'action_modes' => 'TEXT NULL', 'intake_auto_contact' => 'TINYINT(1) NOT NULL DEFAULT 0', 'routing_mode' => "VARCHAR(12) NOT NULL DEFAULT 'off'", 'routing_last_admin' => 'INT UNSIGNED NULL',
                     'vision_model' => 'VARCHAR(60) NULL', 'stt_model' => 'VARCHAR(60) NULL', 'tts_model' => 'VARCHAR(60) NULL',
                     'tts_provider' => 'VARCHAR(10) NULL', 'gemini_key_enc' => 'TEXT NULL',
                 ],

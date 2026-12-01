@@ -798,6 +798,66 @@ ok('the alerts show on the backups page', strpos($c->get("$APP/admin/backups.php
 dbq("DELETE FROM outbox WHERE payload='{}'");
 
 /* ================================================================== */
+section('v3.3.2 S2: team roles, routing, tasks');
+admin_post($c, 'index.php', ['action' => 'select', 'bid' => $BIDA], 'index.php');
+ok('team page renders for the owner', strpos($c->get("$APP/admin/team.php")['body'], 'Who can do what') !== false);
+admin_post($c, 'team.php', ['action' => 'add', 'username' => 'agent.one', 'password' => 'Agent-pass-12345', 'display_name' => 'Agent One', 'role' => 'agent', 'email' => 'a1@example.com'], 'team.php');
+admin_post($c, 'team.php', ['action' => 'add', 'username' => 'agent.two', 'password' => 'Agent-pass-67890', 'display_name' => 'Agent Two', 'role' => 'agent'], 'team.php');
+admin_post($c, 'team.php', ['action' => 'add', 'username' => 'mgr.one', 'password' => 'Mgr-pass-1234567', 'role' => 'manager'], 'team.php');
+admin_post($c, 'team.php', ['action' => 'add', 'username' => 'weak', 'password' => 'short', 'role' => 'agent'], 'team.php');
+$a1 = dbq("SELECT id FROM admins WHERE username='agent.one'")[0]['id'] ?? 0; $a2 = dbq("SELECT id FROM admins WHERE username='agent.two'")[0]['id'] ?? 0;
+ok('team members are added with roles, weak passwords refused', $a1 && $a2 && !dbq("SELECT id FROM admins WHERE username='weak'") && dbq("SELECT role FROM admins WHERE username='mgr.one'")[0]['role'] === 'manager');
+dbq("DELETE FROM tasks");
+admin_post($c, 'team.php', ['action' => 'routing', 'routing_mode' => 'round_robin'], 'team.php');
+ok('routing mode saved', dbq('SELECT routing_mode FROM brokerages WHERE id=?', [$BIDA])[0]['routing_mode'] === 'round_robin');
+dbq('UPDATE brokerages SET intake_auto_contact=0 WHERE id=?', [$BIDA]);
+$ids = [];
+foreach (['201000000081', '201000000082', '201000000083', '201000000084'] as $ph) { $r = $anon->postJson("$APP/api/index.php?r=intake", ['phone' => $ph, 'name' => 'Route ' . $ph], $H); $ids[] = (int)($r['json']['lead_id'] ?? 0); }
+$own = array_map(fn($i) => (int)(dbq('SELECT assigned_admin_id a FROM leads WHERE id=?', [$i])[0]['a'] ?? 0), $ids);
+$mg = (int)dbq("SELECT id FROM admins WHERE username='mgr.one'")[0]['id'];
+$pool = [$a1, $a2, $mg]; sort($pool);
+ok('new leads are routed round robin across agents and managers', count(array_unique(array_slice($own, 0, 3))) === 3 && !array_diff($own, $pool) && $own[3] === $own[0], json_encode([$own, $pool]));
+ok('each routed lead gets a follow-up task for its agent', $cnt('SELECT COUNT(*) n FROM tasks WHERE brokerage_id=? AND title="Follow up with new lead" AND admin_id IS NOT NULL', [$BIDA]) === 4);
+$r = $anon->postJson("$APP/api/index.php?r=intake", ['phone' => '201000000081'], $H);
+$own2 = (int)dbq('SELECT assigned_admin_id a FROM leads WHERE id=?', [$ids[0]])[0]['a'];
+ok('an existing lead is not re-routed', $own2 === $own[0]);
+dbq('UPDATE brokerages SET routing_mode="off" WHERE id=?', [$BIDA]);
+$r = $anon->postJson("$APP/api/index.php?r=intake", ['phone' => '201000000085'], $H);
+ok('routing off leaves new leads unassigned', dbq('SELECT assigned_admin_id a FROM leads WHERE phone=?', ['201000000085'])[0]['a'] === null);
+
+$ag = new Http();
+$lg = $ag->get("$APP/admin/login.php");
+$rr = $ag->post("$APP/admin/login.php", ['csrf' => csrf_of($lg['body']), 'username' => 'agent.one', 'password' => 'Agent-pass-12345']);
+$ix = $ag->get("$APP/admin/index.php");
+ok('an agent can log in and sees the dashboard', $ix['code'] === 200 && strpos($ix['body'], 'logout') !== false, $rr['code'] . ' ' . $ix['code']);
+foreach (['settings.php', 'ai.php', 'brokerages.php', 'diagnostics.php', 'backups.php', 'team.php', 'templates.php', 'catalog.php', 'import.php', 'lead_import.php'] as $pg)
+    ok("agent is blocked from $pg", $ag->get("$APP/admin/$pg")['code'] === 403);
+$lp = $ag->get("$APP/admin/leads.php")['body'];
+ok('agent sees own routed lead in the list and not another agent\'s', strpos($lp, '201000000081') !== false && strpos($lp, '201000000082') === false, '');
+ok('agent cannot open another agent\'s lead', $ag->get("$APP/admin/lead.php?id=" . $ids[1])['code'] === 404);
+ok('agent can open own lead', $ag->get("$APP/admin/lead.php?id=" . $ids[0])['code'] === 200);
+$nav = $ix['body'];
+ok('agent menu has no settings or team links', strpos($nav, 'settings.php') === false && strpos($nav, 'team.php') === false && strpos($nav, 'tasks.php') !== false);
+admin_post($ag, 'tasks.php', ['action' => 'add', 'title' => 'Call Ahmed at five', 'due' => date('Y-m-d\TH:i', time() - 7200)], 'tasks.php');
+$tk = dbq("SELECT * FROM tasks WHERE title='Call Ahmed at five'")[0] ?? [];
+ok('an agent adds a task for themselves', (int)($tk['admin_id'] ?? 0) === (int)$a1);
+ok('tasks page shows it as overdue', strpos($ag->get("$APP/admin/tasks.php")['body'], 'overdue') !== false);
+dbq("DELETE FROM rate_hits WHERE bucket LIKE 'cron%'"); cron($c);
+ok('cron sends one reminder for a due task', dbq('SELECT reminded_at FROM tasks WHERE id=?', [$tk['id'] ?? 0])[0]['reminded_at'] !== null && $cnt("SELECT COUNT(*) n FROM activities WHERE kind='task_due' AND body LIKE '%Call Ahmed%'") === 1);
+dbq("DELETE FROM rate_hits WHERE bucket LIKE 'cron%'"); cron($c);
+ok('the reminder is not repeated', $cnt("SELECT COUNT(*) n FROM activities WHERE kind='task_due' AND body LIKE '%Call Ahmed%'") === 1);
+admin_post($ag, 'tasks.php', ['action' => 'done', 'id' => $tk['id']], 'tasks.php');
+ok('a task can be marked done', dbq('SELECT done_at FROM tasks WHERE id=?', [$tk['id']])[0]['done_at'] !== null);
+$om = dbq("SELECT id FROM tasks WHERE admin_id=? AND done_at IS NULL LIMIT 1", [$a2])[0]['id'] ?? 0;
+admin_post($ag, 'tasks.php', ['action' => 'done', 'id' => $om], 'tasks.php');
+ok('an agent cannot close another agent\'s task', dbq('SELECT done_at FROM tasks WHERE id=?', [$om])[0]['done_at'] === null);
+$ow = $c->get("$APP/admin/index.php")['body'];
+ok('owner still sees the team and diagnostics links', strpos($ow, 'team.php') !== false && strpos($ow, 'diagnostics.php') !== false);
+dbq('ALTER TABLE brokerages DROP COLUMN routing_mode'); dbq('DROP TABLE tasks');
+$up = $anon->post("$APP/admin/upgrade.php", ['key' => 'test-setup-key-123456', 'brokerage_id' => $BIDA, 'confirm' => '1']);
+ok('upgrade rerun re-adds routing_mode and the tasks table', in_array('routing_mode', array_column(dbq('SHOW COLUMNS FROM brokerages'), 'Field'), true) && in_array('tasks', array_column(dbq('SHOW TABLES'), 'Tables_in_ask'), true));
+
+/* ================================================================== */
 echo "\n----------------------------------------\n";
 echo "passed: $pass   failed: $fail\n";
 if ($fail) { echo "failed checks:\n"; foreach ($failed as $f) echo " - $f\n"; exit(1); }

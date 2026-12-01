@@ -4,6 +4,7 @@ declare(strict_types=1);
  * Conversations, messages, the 24h window and the paced outbox.
  * Everything here is scoped by brokerage_id: no function accepts a brokerage from the caller's data.
  */
+require_once __DIR__ . '/team.php';
 require_once __DIR__ . '/bootstrap.php';
 
 /* ---------------- leads ---------------- */
@@ -15,6 +16,7 @@ function find_or_create_lead(int $bid, string $phone, ?string $name = null, ?str
         $lead = row('SELECT * FROM leads WHERE brokerage_id=? AND phone=?', [$bid, $phone]);
         if ($lead && in_array($source, ['whatsapp', 'instagram', 'messenger'], true)) { q('UPDATE leads SET speed_tracked=1 WHERE id=?', [(int)$lead['id']]); $lead['speed_tracked'] = 1; }
         if ($lead) activity($bid, (int)$lead['id'], null, 'lead_created', 'Lead created from ' . $source);
+        if ($lead && $source !== 'import') { $rt = route_lead($bid, (int)$lead['id']); if ($rt) $lead['assigned_admin_id'] = $rt; }
         return $lead;
     }
     if ($name && !$lead['name']) { q('UPDATE leads SET name=? WHERE id=? AND brokerage_id=?', [mb_substr($name, 0, 190), $lead['id'], $bid]); $lead['name'] = $name; }
@@ -61,10 +63,12 @@ function conversation_for(int $bid, int $leadId, string $channel, string $thread
 }
 
 function conv_get(int $bid, int $convId): ?array {
-    return row('SELECT c.*, l.name AS lead_name, l.phone, l.opted_out, l.budget_min, l.budget_max, l.stage_key, l.purpose, l.areas, l.unit_type,
+    $cv = row('SELECT c.*, l.name AS lead_name, l.phone, l.opted_out, l.budget_min, l.budget_max, l.stage_key, l.purpose, l.areas, l.unit_type,
                        l.payment_mode, l.down_payment, l.timeline, l.score, l.handoff_reason, l.assigned_admin_id AS lead_owner, l.email
                 FROM conversations c JOIN leads l ON l.id=c.lead_id AND l.brokerage_id=c.brokerage_id
                 WHERE c.id=? AND c.brokerage_id=?', [$convId, $bid]);
+    if ($cv && ($ag = agent_scope_id()) && !empty($cv['lead_owner']) && (int)$cv['lead_owner'] !== $ag) return null;
+    return $cv;
 }
 
 /** Inbox list. $f: mode (ai|human|paused), q, assigned ('me'), unread, channel, stage, label. */
@@ -82,6 +86,7 @@ function conv_list(int $bid, array $f = [], int $limit = 60): array {
     if (!empty($f['stage'])) { $sql .= ' AND l.stage_key=?'; $p[] = $f['stage']; }
     if (!empty($f['unread'])) $sql .= ' AND c.unread_count>0';
     if (!empty($f['assigned'])) { $sql .= ' AND c.assigned_admin_id=?'; $p[] = (int)$f['assigned']; }
+    if ($ag = agent_scope_id()) { $sql .= ' AND (l.assigned_admin_id IS NULL OR l.assigned_admin_id=?)'; $p[] = $ag; }
     if (!empty($f['q'])) {
         $sql .= ' AND (l.name LIKE ? OR l.phone LIKE ? OR c.external_thread_id LIKE ?)';
         $like = '%' . str_replace(['%', '_'], ['\%', '\_'], (string)$f['q']) . '%';

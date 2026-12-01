@@ -5,6 +5,7 @@ require_once __DIR__ . '/../lib/pipeline.php';
 admin_boot();
 if (!admin_exists()) { http_response_code(403); exit; }
 require_login();
+require_role(['owner', 'manager']);
 $b = need_brokerage();
 $bid = (int)$b['id'];
 $rows = leads_query($bid, [], 5000);

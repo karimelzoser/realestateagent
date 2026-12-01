@@ -68,6 +68,8 @@ CREATE TABLE IF NOT EXISTS brokerages (
   tts_provider VARCHAR(10) NULL,
   gemini_key_enc TEXT NULL,
   intake_auto_contact TINYINT(1) NOT NULL DEFAULT 0,
+  routing_mode VARCHAR(12) NOT NULL DEFAULT 'off',
+  routing_last_admin INT UNSIGNED NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_token (api_token_hash)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -457,4 +459,20 @@ CREATE TABLE IF NOT EXISTS eval_results (
   notes VARCHAR(500) NULL,
   latency_ms INT UNSIGNED NOT NULL DEFAULT 0,
   UNIQUE KEY uq_er (run_id, qid)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS tasks (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  brokerage_id INT UNSIGNED NOT NULL,
+  lead_id INT UNSIGNED NULL,
+  admin_id INT UNSIGNED NULL,
+  title VARCHAR(190) NOT NULL,
+  due_at DATETIME NULL,
+  done_at DATETIME NULL,
+  reminded_at DATETIME NULL,
+  created_by INT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_open (brokerage_id, done_at, due_at),
+  KEY idx_admin (brokerage_id, admin_id, done_at),
+  KEY idx_lead (lead_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

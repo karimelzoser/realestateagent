@@ -86,6 +86,8 @@ $median = $s['median_reply_sec'] === null ? '—' : ($s['median_reply_sec'] < 90
 </div>
 <?php endif; ?>
 
+<?php $tOver = tasks_overdue_count($bid, agent_scope_id()); ?>
+<?php if ($tOver): ?><div class="card" style="margin-bottom:12px"><div class="card-body" style="font-size:14px"><a href="tasks.php"><b style="color:#b91c1c"><?= (int)$tOver ?> overdue task<?= $tOver > 1 ? 's' : '' ?></b></a></div></div><?php endif; ?>
 <?php $sp = speed_stats($bid, 7); ?>
 <div class="card" style="margin-bottom:16px"><div class="card-body" style="display:flex;gap:18px;flex-wrap:wrap;align-items:center">
   <div><div class="muted" style="font-size:12px">First reply within 60 seconds (7 days)</div>

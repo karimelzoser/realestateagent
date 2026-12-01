@@ -5,6 +5,7 @@ declare(strict_types=1);
  */
 require_once __DIR__ . '/aicontrol.php';
 require_once __DIR__ . '/intake.php';
+require_once __DIR__ . '/team.php';
 require_once __DIR__ . '/admin.php';
 
 function stage_board(int $bid): array {
@@ -50,12 +51,15 @@ function leads_query(int $bid, array $f = [], int $limit = 100): array {
     if (!empty($f['stage'])) { $sql .= ' AND l.stage_key=?'; $p[] = $f['stage']; }
     if (!empty($f['human'])) $sql .= ' AND l.human_active=1';
     if (!empty($f['opted'])) $sql .= ' AND l.opted_out=1';
+    if ($ag = agent_scope_id()) { $sql .= ' AND (l.assigned_admin_id IS NULL OR l.assigned_admin_id=?)'; $p[] = $ag; }
     $sql .= ' ORDER BY COALESCE(l.updated_at, l.created_at) DESC LIMIT ' . max(1, min(500, $limit));
     return rows($sql, $p);
 }
 
 function lead_get(int $bid, int $leadId): ?array {
-    return row('SELECT * FROM leads WHERE id=? AND brokerage_id=?', [$leadId, $bid]);
+    $l = row('SELECT * FROM leads WHERE id=? AND brokerage_id=?', [$leadId, $bid]);
+    if ($l && ($ag = agent_scope_id()) && !empty($l['assigned_admin_id']) && (int)$l['assigned_admin_id'] !== $ag) return null;
+    return $l;
 }
 
 function lead_conversations(int $bid, int $leadId): array {

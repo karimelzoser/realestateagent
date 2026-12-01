@@ -4,6 +4,7 @@ declare(strict_types=1);
  * The sales agent: persona prompt, tools, reply envelope, inbound pipeline, follow-ups and the outbox drain.
  * Prices, availability and plans only ever come from the catalog tables; documents only from the knowledge base.
  */
+require_once __DIR__ . '/team.php';
 require_once __DIR__ . '/channels.php';
 require_once __DIR__ . '/memory.php';
 require_once __DIR__ . '/rag.php';
@@ -679,6 +680,7 @@ function cron_all(): array {
         $al = alerts_check($b); // before draining, so a stuck queue is seen as it was
         $report[$b['name']] = ['outbox' => drain_outbox(30), 'followups' => run_followups($b), 'alerts' => $al];
     }
+    $report['_tasks'] = tasks_send_reminders();
     $bk = backup_if_due();
     if ($bk) $report['_backup'] = $bk;
     return $report;

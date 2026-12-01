@@ -5,6 +5,7 @@ require_once __DIR__ . '/../lib/agent.php';
 admin_boot();
 if (!admin_exists()) { header('Location: install.php'); exit; }
 require_login();
+require_role(['owner', 'manager']);
 $me = admin_user();
 $b = need_brokerage();
 $bid = (int)$b['id'];
