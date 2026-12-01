@@ -75,6 +75,13 @@ if ($ran) {
         $installed = (bool)val('SELECT id FROM admins LIMIT 1');
         step('Existing install found', $installed, $installed ? 'an admin account exists' : 'no admin account: this is a fresh install, use admin/install.php instead');
         if ($installed) {
+            /* 0. safety copy of the whole database before anything is changed */
+            require_once ASK_ROOT . '/lib/backup.php';
+            $bkp = backup_run(14);
+            step('Backup before upgrade', (bool)$bkp['ok'], $bkp['ok'] ? $bkp['file'] . ' (' . round($bkp['size'] / 1024) . ' KB, kept in the backups folder, download it from Diagnostics > Backups)' : 'backup failed: ' . ($bkp['error'] ?? '') . '. Nothing was changed.');
+            if (!$bkp['ok']) $installed = false;
+        }
+        if ($installed) {
             /* 1. create the v3 tables that do not exist yet (CREATE TABLE IF NOT EXISTS, touches nothing else) */
             $sql = (string)file_get_contents(ASK_ROOT . '/schema.sql');
             $made = 0; $errs = [];

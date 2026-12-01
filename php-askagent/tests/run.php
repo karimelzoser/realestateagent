@@ -858,6 +858,31 @@ $up = $anon->post("$APP/admin/upgrade.php", ['key' => 'test-setup-key-123456', '
 ok('upgrade rerun re-adds routing_mode and the tasks table', in_array('routing_mode', array_column(dbq('SHOW COLUMNS FROM brokerages'), 'Field'), true) && in_array('tasks', array_column(dbq('SHOW TABLES'), 'Tables_in_ask'), true));
 
 /* ================================================================== */
+section('v3.3.3 S2b: WhatsApp alerts, USD cap, backup before upgrade');
+dbq("DELETE FROM system_events WHERE level='alert'");
+@unlink('/tmp/mock.log');
+dbq("DELETE FROM rate_hits WHERE bucket LIKE 'cron%'");
+dbq('DELETE FROM ai_runs WHERE brokerage_id=?', [$BIDA]);
+$nowC = (new DateTime('now', new DateTimeZone('Africa/Cairo')))->format('Y-m-d H:i:s');
+dbq("INSERT INTO ai_runs (brokerage_id, model, ok, source, tokens_in, tokens_out, created_at) VALUES (?, 'm', 1, 'live', 3000000, 1000000, ?)", [$BIDA, $nowC]);
+cron($c);
+$ud = dbq("SELECT message FROM system_events WHERE level='alert' AND message LIKE '[alert:usd_cap]%'");
+ok('spend over the USD cap raises an alert with an estimate label', count($ud) === 1 && strpos($ud[0]['message'], 'estimate') !== false, json_encode($ud));
+$dl = dbq("SELECT message FROM system_events WHERE message LIKE '[alert-delivery]%' ORDER BY id DESC LIMIT 1")[0]['message'] ?? '';
+ok('with no open window and no template, WhatsApp delivery is skipped with a reason (not a crash)', strpos($dl, 'template') !== false, $dl);
+ok('nothing was sent to the alert number', !array_filter(mock_kinds('send'), fn($x) => ($x['send']['to'] ?? '') === '201000000090'));
+webhook($c, wa_payload('111000111', '201000000090', 'hi', 'wamid.ALERT1'), 'secretA-0123456789');
+dbq("DELETE FROM system_events WHERE level='alert'"); dbq("DELETE FROM rate_hits WHERE bucket LIKE 'cron%'");
+@unlink('/tmp/mock.log');
+cron($c);
+$sent = array_filter(mock_kinds('send'), fn($x) => ($x['send']['to'] ?? '') === '201000000090' && ($x['send']['kind'] ?? '') === 'text' && strpos(json_encode($x, JSON_UNESCAPED_UNICODE), 'ASK alert') !== false);
+ok('with the 24h window open the alert goes out as WhatsApp text', count($sent) >= 1, json_encode(mock_kinds('send')));
+$bkBefore = count(glob($cfg['media_dir'] . '/backups/ask-backup-*.sql.gz'));
+$up = $anon->post("$APP/admin/upgrade.php", ['key' => 'test-setup-key-123456', 'brokerage_id' => $BIDA, 'confirm' => '1']);
+ok('the upgrade page takes a backup first and says so', strpos($up['body'], 'Backup before upgrade') !== false, substr(strip_tags($up['body']), 0, 200));
+ok('the backup file exists and is not empty', count(glob($cfg['media_dir'] . '/backups/ask-backup-*.sql.gz')) >= 1);
+
+/* ================================================================== */
 echo "\n----------------------------------------\n";
 echo "passed: $pass   failed: $fail\n";
 if ($fail) { echo "failed checks:\n"; foreach ($failed as $f) echo " - $f\n"; exit(1); }

@@ -40,7 +40,8 @@ ui_head('Backups and alerts', ['subtitle' => $b['name']]);
 <div class="card" style="max-width:820px">
   <div class="card-head"><h2>Alerts</h2></div>
   <div class="card-body">
-    <p class="muted" style="margin-top:0">Raised by the scheduler: messages stuck in the queue, repeated failed sends, AI answers failing, daily token cap, failed backup. Add <code>'alert_email' => 'you@example.com'</code> (and optionally <code>'daily_token_cap' => 2000000</code>) to the config file to be emailed. Email depends on your host's mail function.</p>
+    <p class="muted" style="margin-top:0">Raised by the scheduler: messages stuck in the queue, repeated failed sends, AI answers failing, daily token cap, failed backup. Config file keys: <code>alert_whatsapp</code> (a phone number, sends free text while that person's 24h chat window is open, otherwise the approved template <code>ask_alert</code> with one variable), <code>alert_email</code> (fallback, uses the host's mail function), <code>daily_usd_cap</code> (default 5).</p>
+    <?php $sp = ai_spend_today((int)$b['id']); $cap = (float)cfg('daily_usd_cap', 5.0); ?><p style="font-size:13.5px">AI usage today: <b><?= number_format($sp['tokens_in'] + $sp['tokens_out']) ?></b> tokens, about <b>USD <?= number_format($sp['usd'], 2) ?></b> (estimate, cap <?= $cap > 0 ? number_format($cap, 2) : 'off' ?>). Set <code>daily_usd_cap</code>, <code>usd_per_1m_in</code> and <code>usd_per_1m_out</code> in the config file.</p>
     <?php foreach ($alerts as $a): ?><div style="margin:6px 0"><span class="muted"><?= h($a['created_at']) ?></span> <?= h($a['message']) ?></div><?php endforeach; ?>
     <?php if (!$alerts): ?><div class="muted">No alerts so far.</div><?php endif; ?>
   </div>

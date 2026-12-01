@@ -64,6 +64,8 @@ function alert_raise(?int $bid, string $key, string $msg): bool {
     $recent = (int)val("SELECT COUNT(*) FROM system_events WHERE level='alert' AND message LIKE ? AND created_at > DATE_SUB(NOW(), INTERVAL 6 HOUR)" . ($bid ? ' AND brokerage_id=?' : ' AND brokerage_id IS NULL'), $bid ? [$tag . '%', $bid] : [$tag . '%'], 0);
     if ($recent) return false;
     log_event($bid, 'alert', $tag . $msg);
+    $via = alert_whatsapp($bid, $msg);
+    if ($via !== 'sent') log_event($bid, 'alert', '[alert-delivery] WhatsApp: ' . $via);
     $to = trim((string)cfg('alert_email', ''));
     if ($to !== '' && filter_var($to, FILTER_VALIDATE_EMAIL)) {
         $name = $bid ? (string)val('SELECT name FROM brokerages WHERE id=?', [$bid], '') : 'ASK';
@@ -81,10 +83,42 @@ function alerts_check(array $b): array {
     if ($fs >= 3 && alert_raise($bid, 'failed_sends', "$fs messages failed to send in the last hour. The WhatsApp token may have expired.")) $raised[] = 'failed_sends';
     $ai = row("SELECT COUNT(*) n, SUM(ok=0) bad FROM ai_runs WHERE brokerage_id=? AND source='live' AND created_at > DATE_SUB(NOW(), INTERVAL 1 HOUR)", [$bid]);
     if ((int)$ai['n'] >= 3 && (int)$ai['bad'] * 2 >= (int)$ai['n'] && alert_raise($bid, 'ai_failing', (int)$ai['bad'] . ' of ' . (int)$ai['n'] . ' AI answers failed in the last hour. Check the OpenAI key and balance.')) $raised[] = 'ai_failing';
+    $usdCap = (float)cfg('daily_usd_cap', 5.0);
+    if ($usdCap > 0) {
+        $u = ai_spend_today($bid);
+        if ($u['usd'] >= $usdCap && alert_raise($bid, 'usd_cap', 'Estimated AI spend today is about USD ' . number_format($u['usd'], 2) . ' (cap ' . number_format($usdCap, 2) . '). This is an estimate from token counts.')) $raised[] = 'usd_cap';
+        elseif ($u['usd'] >= 0.8 * $usdCap && alert_raise($bid, 'usd_80', 'Estimated AI spend today is about USD ' . number_format($u['usd'], 2) . ', 80% of the cap (' . number_format($usdCap, 2) . ').')) $raised[] = 'usd_80';
+    }
     $cap = (int)cfg('daily_token_cap', 0);
     if ($cap > 0) {
         $tok = (int)val("SELECT COALESCE(SUM(tokens_in+tokens_out),0) FROM ai_runs WHERE brokerage_id=? AND created_at >= CURDATE()", [$bid], 0);
         if ($tok >= $cap && alert_raise($bid, 'token_cap', "AI usage today reached " . number_format($tok) . " tokens (cap " . number_format($cap) . ").")) $raised[] = 'token_cap';
     }
     return $raised;
+}
+
+/** Rough cost today from token counts. Prices per 1M tokens come from the config (usd_per_1m_in / usd_per_1m_out), defaults are assumptions, not a bill. */
+function ai_spend_today(int $bid): array {
+    $r = row("SELECT COALESCE(SUM(tokens_in),0) ti, COALESCE(SUM(tokens_out),0) toc FROM ai_runs WHERE brokerage_id=? AND created_at >= CURDATE()", [$bid]);
+    $usd = ((int)$r['ti'] / 1e6) * (float)cfg('usd_per_1m_in', 1.0) + ((int)$r['toc'] / 1e6) * (float)cfg('usd_per_1m_out', 4.0);
+    return ['tokens_in' => (int)$r['ti'], 'tokens_out' => (int)$r['toc'], 'usd' => $usd];
+}
+
+/** Sends the alert to cfg(alert_whatsapp): free text when that person's 24h window is open, else an approved template named cfg(alert_template, default ask_alert) with the text as {{1}}. Returns "sent" or a reason. */
+function alert_whatsapp(?int $bid, string $msg): string {
+    $to = normalize_phone((string)cfg('alert_whatsapp', ''));
+    if ($to === '') return 'no alert_whatsapp in the config file';
+    try {
+        $acc = $bid ? channel_account($bid, 'whatsapp') : row("SELECT * FROM channel_accounts WHERE channel='whatsapp' AND active=1 ORDER BY id LIMIT 1");
+        if (!$acc) $acc = row("SELECT * FROM channel_accounts WHERE channel='whatsapp' AND active=1 ORDER BY id LIMIT 1");
+        if (!$acc) return 'no WhatsApp number connected';
+        $b = row('SELECT * FROM brokerages WHERE id=?', [(int)$acc['brokerage_id']]);
+        $open = (bool)val("SELECT COUNT(*) FROM conversations c JOIN leads l ON l.id=c.lead_id AND l.brokerage_id=c.brokerage_id WHERE c.brokerage_id=? AND l.phone=? AND c.window_expires_at > NOW()", [(int)$acc['brokerage_id'], $to], 0);
+        $conv = ['id' => 0, 'brokerage_id' => (int)$acc['brokerage_id'], 'channel' => 'whatsapp'];
+        if ($open) { $r = ch_send_text($b, $acc, $conv, $to, 'ASK alert: ' . $msg); return $r['ok'] ? 'sent' : 'text failed: ' . ($r['error'] ?? ''); }
+        $tpl = row("SELECT * FROM templates WHERE brokerage_id=? AND name=? AND status='approved' LIMIT 1", [(int)$acc['brokerage_id'], (string)cfg('alert_template', 'ask_alert')]);
+        if (!$tpl) return 'the 24h window is closed and no approved template named ' . cfg('alert_template', 'ask_alert') . ' exists (email fallback used if alert_email is set)';
+        $r = ch_send_template($b, $acc, $conv, $to, $tpl, [mb_substr($msg, 0, 400)]);
+        return $r['ok'] ? 'sent' : 'template failed: ' . ($r['error'] ?? '');
+    } catch (Throwable $e) { return 'error: ' . $e->getMessage(); }
 }
