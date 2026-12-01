@@ -43,9 +43,25 @@ $given = (string)($_POST['key'] ?? '');
 $authorized = false;
 foreach ($gate as $v) { if ($given !== '' && hash_equals($v, $given)) $authorized = true; }
 $ran = false;
+$preview = false; $brokerageList = []; $leadsText = null; $targetBid = 0; $leadsNote = '';
+$confirmed = $authorized && !empty($_POST['confirm']) && ctype_digit((string)($_POST['brokerage_id'] ?? ''));
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && $authorized) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $authorized && !$confirmed) {
+    /* stage 1: the key is right, show which brokerage will receive the data and ask for confirmation */
+    try {
+        db();
+        $brokerageList = rows('SELECT b.id, b.name, (SELECT COUNT(*) FROM leads l WHERE l.brokerage_id=b.id) AS leads_n, (SELECT COUNT(*) FROM units u WHERE u.brokerage_id=b.id) AS units_n FROM brokerages b ORDER BY b.id');
+        $preview = true;
+    } catch (Throwable $e) { step('Database connection', false, $e->getMessage()); }
+}
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $confirmed) {
     $ran = true;
+    $targetBid = (int)$_POST['brokerage_id'];
+    /* the client list is read from PHP's temporary upload into memory only. It is never moved or saved under the web folder. */
+    if (!empty($_FILES['leads']) && is_array($_FILES['leads']) && ($_FILES['leads']['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK && is_uploaded_file((string)$_FILES['leads']['tmp_name'])) {
+        if ((int)$_FILES['leads']['size'] <= 2000000) $leadsText = (string)file_get_contents($_FILES['leads']['tmp_name']);
+        else $leadsNote = 'The client list file is over 2 MB, so it was not imported.';
+    }
     try {
         db();
         step('Database connection', true, (string)val('SELECT VERSION()', [], '?'));
@@ -203,7 +219,7 @@ if ($ran) {
             try {
                 $convs = 0; $linked = 0;
                 for ($round = 0; $round < 20; $round++) {
-                    $batch = rows('SELECT id, brokerage_id, phone FROM leads WHERE id NOT IN (SELECT lead_id FROM conversations) LIMIT 2000');
+                    $batch = rows('SELECT id, brokerage_id, phone FROM leads WHERE id NOT IN (SELECT lead_id FROM conversations) AND id IN (SELECT lead_id FROM messages WHERE lead_id IS NOT NULL) LIMIT 2000');
                     if (!$batch) break;
                     foreach ($batch as $l) {
                         q('INSERT IGNORE INTO conversations (brokerage_id, lead_id, channel, external_thread_id, mode) VALUES (?,?,?,?,?)',
@@ -247,7 +263,7 @@ if ($ran) {
             /* 12. Mountain View iCity starter data (catalog, plans, knowledge, client list as leads). Sends nothing. */
             try {
                 require_once ASK_ROOT . '/lib/mountainview.php';
-                foreach (mv_seed_all() as [$n, $ok, $d]) step($n, $ok, $d);
+                foreach (mv_seed_all($targetBid, $leadsText, $leadsNote) as [$n, $ok, $d]) step($n, $ok, $d);
             } catch (Throwable $e) { step('Mountain View data', false, $e->getMessage()); }
         }
     } catch (Throwable $e) {
@@ -278,12 +294,37 @@ code{background:#f2f4f7;padding:1px 5px;border-radius:5px}
   <?php if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$authorized): ?>
     <div class="warn bad">Wrong key. Use the <code>setup_key</code> or <code>cron_key</code> from your config file.</div>
   <?php endif; ?>
+  <?php if ($preview): ?>
+  <form method="post" enctype="multipart/form-data">
+    <input type="hidden" name="key" value="<?= h($given) ?>">
+    <h2>1. Which brokerage gets the Mountain View data?</h2>
+    <?php if (!$brokerageList): ?>
+      <div class="warn bad">No brokerage exists yet. Create it in the admin first, then come back.</div>
+    <?php else: foreach ($brokerageList as $i => $bk): ?>
+      <label style="display:block;padding:8px 0;font-size:14px"><input type="radio" name="brokerage_id" value="<?= (int)$bk['id'] ?>" <?= $i === 0 ? 'checked' : '' ?> style="width:auto"> <strong>#<?= (int)$bk['id'] ?> <?= h($bk['name']) ?></strong>
+        <span class="muted">(<?= (int)$bk['units_n'] ?> units, <?= (int)$bk['leads_n'] ?> leads already in it)</span></label>
+    <?php endforeach; endif; ?>
+    <h2>2. What will happen</h2>
+    <ul style="font-size:13.5px;margin:0 0 6px 18px;padding:0">
+      <li>The database is upgraded to v3. Nothing is dropped or deleted.</li>
+      <li>Added or updated in that brokerage: developer Mountain View, 5 projects (<code>Mountain View iCity - ...</code>), 38 unit models, 6 knowledge files. Projects and units with the same names are updated, everything else you have stays.</li>
+      <li><strong>Payment plans of those 5 Mountain View projects are replaced</strong> by 3 plans each (any plan you edited by hand in those 5 projects is lost). Plans of every other project are not touched.</li>
+      <li>Leads: nobody is messaged. No conversation, consent record or message is created for them.</li>
+    </ul>
+    <h2>3. Client list (optional)</h2>
+    <p class="muted" style="margin:0 0 8px">Choose <code>leads.csv</code> from your phone or computer. It goes straight into the database and is not saved on the server. Phones already in the brokerage are skipped.</p>
+    <input type="file" name="leads" accept=".csv,.txt,text/csv,text/plain">
+    <label style="display:block;margin-top:14px;font-size:14px"><input type="checkbox" name="confirm" value="1" required style="width:auto"> I exported the database and this is the right brokerage.</label>
+    <button type="submit" <?= $brokerageList ? '' : 'disabled' ?>>Upgrade and load Mountain View data</button>
+  </form>
+  <?php else: ?>
   <form method="post">
     <label style="font-size:13.5px;font-weight:600">Key from the config file</label>
     <input type="password" name="key" autocomplete="off" placeholder="setup_key or cron_key">
-    <button type="submit">Upgrade and load Mountain View data</button>
+    <button type="submit">Continue</button>
   </form>
-  <p class="muted" style="margin-top:12px">Did you export the database in phpMyAdmin first? Do that before pressing the button.</p>
+  <p class="muted" style="margin-top:12px">Export the database in phpMyAdmin first. Nothing changes until you confirm on the next screen.</p>
+  <?php endif; ?>
 <?php else: ?>
   <h2><?= $fails ? 'Finished with problems' : 'Upgrade finished' ?></h2>
   <table>

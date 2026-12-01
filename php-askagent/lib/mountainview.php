@@ -28,14 +28,13 @@ function mv_read_csv(string $file): array {
 }
 
 /** @return array<int,array{0:string,1:bool,2:string}> steps for the upgrade log */
-function mv_seed_all(): array {
+function mv_seed_all(int $bid, ?string $leadsText = null, string $leadsNote = ''): array {
     $log = [];
     $dir = ASK_ROOT . '/mountainview';
     if (!is_dir($dir)) return [['Mountain View data', true, 'folder "mountainview" not uploaded, skipped']];
-    $b = row('SELECT * FROM brokerages ORDER BY id LIMIT 1');
-    if (!$b) return [['Mountain View data', false, 'no brokerage exists yet. Create it in Admin, then open this page again.']];
-    $bid = (int)$b['id'];
-    $log[] = ['Loading into brokerage', true, '#' . $bid . ' ' . $b['name'] . ' (the first brokerage). Existing data is kept.'];
+    $b = row('SELECT * FROM brokerages WHERE id=?', [$bid]);
+    if (!$b) return [['Mountain View data', false, 'the chosen brokerage does not exist.']];
+    $log[] = ['Loading into brokerage', true, '#' . $bid . ' ' . $b['name'] . '. Existing data is kept.'];
 
     try {
         db()->beginTransaction();
@@ -99,25 +98,28 @@ function mv_seed_all(): array {
         $log[] = ['Knowledge files', $errs === [], $d . ($errs ? ' - ' . implode(' | ', $errs) : '')];
     } catch (Throwable $e) { $log[] = ['Knowledge files', false, $e->getMessage()]; }
 
-    /* client list -> leads, only if the private file was uploaded */
-    $lf = $dir . '/leads.csv';
-    if (!is_file($lf)) { $log[] = ['Client list', true, 'leads.csv not in the folder, skipped']; return $log; }
+    /* client list -> leads. The text comes from the browser upload (memory only); nothing is written to disk. */
+    if ($leadsNote !== '') $log[] = ['Client list', false, $leadsNote];
+    if ($leadsText === null || trim($leadsText) === '') { if ($leadsNote === '') $log[] = ['Client list', true, 'no file chosen, skipped']; return $log; }
     try {
         ensure_stages($bid);
-        $n = 0; $dup = 0;
-        foreach (mv_read_csv($lf) as $d) {
+        $lines = preg_split('/\r\n|\n|\r/', (string)preg_replace('/^\xEF\xBB\xBF/', '', $leadsText)) ?: [];
+        $hdr = array_map(fn($c) => strtolower(trim((string)$c)), str_getcsv((string)array_shift($lines)));
+        if (!in_array('phone', $hdr, true)) throw new RuntimeException('the file needs a header row with a "phone" column (and "name", "notes")');
+        $n = 0; $dup = 0; $bad = 0;
+        foreach ($lines as $line) {
+            if (trim($line) === '') continue;
+            $r = str_getcsv($line); $d = [];
+            foreach ($hdr as $i => $c) $d[$c] = trim((string)($r[$i] ?? ''));
             $phone = normalize_phone($d['phone'] ?? '');
-            if (strlen($phone) < 8) continue;
+            if (strlen($phone) < 8 || strlen($phone) > 20) { $bad++; continue; }
             if (row('SELECT id FROM leads WHERE brokerage_id=? AND phone=?', [$bid, $phone])) { $dup++; continue; }
             q('INSERT INTO leads (brokerage_id, phone, name, source, notes, stage_key, status) VALUES (?,?,?,?,?,?,?)',
               [$bid, $phone, mb_substr($d['name'] ?? '', 0, 190) ?: null, 'Client list (printed)', ($d['notes'] ?? '') ?: null, 'new', 'new']);
-            $lid = (int)db()->lastInsertId();
-            activity($bid, $lid, null, 'lead_created', 'Imported from the client list. Not contacted.');
+            activity($bid, (int)db()->lastInsertId(), null, 'lead_created', 'Imported from the client list. Not contacted.');
             $n++;
         }
-        $gone = @unlink($lf);   // personal data: do not leave the file on the web server
-        $log[] = ['Client list imported as leads', true, "$n leads added, $dup already existed. No conversation, no message and no consent record was created, so nothing is sent to them. "
-            . ($gone ? 'leads.csv was deleted from the server.' : 'Delete mountainview/leads.csv from the server yourself (could not delete it).')];
+        $log[] = ['Client list imported as leads', true, "$n leads added, $dup already existed" . ($bad ? ", $bad rows skipped (bad phone)" : '') . '. No conversation, message or consent record was created, so nothing is sent to them. The file was read from the upload and not saved on the server.'];
     } catch (Throwable $e) { $log[] = ['Client list imported as leads', false, $e->getMessage()]; }
     return $log;
 }
