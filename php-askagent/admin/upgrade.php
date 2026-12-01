@@ -103,7 +103,7 @@ if ($ran) {
                     'brand_color' => "VARCHAR(9) NOT NULL DEFAULT '#0f766e'",
                     'logo_url' => 'VARCHAR(300) NULL',
                     'dispatch_url' => 'VARCHAR(300) NULL',
-                    'action_modes' => 'TEXT NULL',
+                    'action_modes' => 'TEXT NULL', 'intake_auto_contact' => 'TINYINT(1) NOT NULL DEFAULT 0',
                     'vision_model' => 'VARCHAR(60) NULL', 'stt_model' => 'VARCHAR(60) NULL', 'tts_model' => 'VARCHAR(60) NULL',
                     'tts_provider' => 'VARCHAR(10) NULL', 'gemini_key_enc' => 'TEXT NULL',
                 ],
@@ -119,6 +119,7 @@ if ($ran) {
                     'score' => 'TINYINT UNSIGNED NOT NULL DEFAULT 0',
                     'stage_key' => "VARCHAR(40) NOT NULL DEFAULT 'new'",
                     'assigned_admin_id' => 'INT UNSIGNED NULL', 'next_action_at' => 'DATETIME NULL',
+                    'speed_tracked' => 'TINYINT(1) NOT NULL DEFAULT 0', 'first_reply_secs' => 'INT UNSIGNED NULL',
                     'updated_at' => 'DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP',
                 ],
                 'messages' => [

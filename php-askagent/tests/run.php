@@ -667,6 +667,101 @@ $t3 = dbq("SELECT chat_model, stt_model FROM brokerages WHERE name='Third Broker
 ok('model choices are copied with the settings', ($t3['chat_model'] ?? '') === 'gpt-6.1-terra' && ($t3['stt_model'] ?? '') === 'gpt-transcribe');
 
 /* ================================================================== */
+section('v3.3: intake, 60-second metric, eval');
+$H = ['Authorization: Bearer ' . $TOKA];
+admin_post($c, 'index.php', ['action' => 'select', 'bid' => $BIDA], 'index.php');
+dbq('UPDATE brokerages SET intake_auto_contact=0, quiet_from=0, quiet_to=0 WHERE id=?', [$BIDA]);
+@unlink('/tmp/mock.log');
+$r = $anon->postJson("$APP/api/index.php?r=intake", ['phone' => '201000000061', 'name' => 'Intake One', 'project' => 'Mountain View', 'consent_source' => 'Meta lead ad'], $H);
+ok('intake route creates a lead and saves it without messaging (auto contact off)', $r['code'] === 200 && ($r['json']['created'] ?? false) === true && strpos((string)($r['json']['first_contact'] ?? ''), 'off') === 0, json_encode($r['json']));
+$r2 = $anon->postJson("$APP/api/index.php?r=intake", ['phone' => '+201000000061', 'name' => 'Dup'], $H);
+ok('a repeat intake does not create a second lead', ($r2['json']['created'] ?? true) === false && $cnt('SELECT COUNT(*) n FROM leads WHERE brokerage_id=? AND phone=?', [$BIDA, '201000000061']) === 1, json_encode($r2['json']));
+ok('no message left for an intake lead while auto contact is off', count(mock_kinds('send')) === 0);
+$r = $anon->postJson("$APP/api/index.php?r=intake", ['phone' => '12'], $H);
+ok('intake rejects a bad phone', $r['code'] === 400);
+admin_post($c, 'templates.php', ['action' => 'save', 'name' => 'first_hello_ar', 'language' => 'ar', 'category' => 'utility', 'body' => 'أهلاً {{1}} 👋 أنا {{2}} من Alpha، شفت اهتمامك وجاهزة أساعدك.', 'status' => 'approved', 'use_for' => 'reopen'], 'templates.php');
+admin_post($c, 'settings.php', ['action' => 'intake_settings', 'intake_auto_contact' => '1'], 'settings.php?tab=intake');
+ok('intake settings tab saves the switch', (int)dbq('SELECT intake_auto_contact FROM brokerages WHERE id=?', [$BIDA])[0]['intake_auto_contact'] === 1);
+ok('intake settings tab renders', strpos($c->get("$APP/admin/settings.php?tab=intake")['body'], 'Instant first contact') !== false);
+$r = $anon->postJson("$APP/api/index.php?r=intake", ['phone' => '201000000062', 'name' => 'No Consent'], $H);
+ok('auto contact skips a lead with no consent source', strpos((string)($r['json']['first_contact'] ?? ''), 'skipped: no consent') === 0, json_encode($r['json']));
+$r = $anon->postJson("$APP/api/index.php?r=intake", ['phone' => '201000000063', 'name' => 'Consent Lead', 'consent_source' => 'Website form'], $H);
+ok('auto contact sends the approved template right away', ($r['json']['first_contact'] ?? '') === 'sent', json_encode($r['json']));
+$l63 = dbq('SELECT * FROM leads WHERE brokerage_id=? AND phone=?', [$BIDA, '201000000063'])[0] ?? [];
+ok('first reply time is recorded and under 60 seconds', ($l63['first_reply_secs'] ?? null) !== null && (int)$l63['first_reply_secs'] <= 60 && (int)$l63['speed_tracked'] === 1, json_encode($l63));
+ok('the template (not free text) went out', (bool)array_filter(mock_kinds('send'), fn($x) => ($x['send']['kind'] ?? '') === 'template'));
+$r = $anon->postJson("$APP/api/index.php?r=intake", ['phone' => '201000000063', 'consent_source' => 'Website form'], $H);
+ok('a lead already contacted is not contacted twice', strpos((string)($r['json']['first_contact'] ?? ''), 'skipped: already contacted') === 0, json_encode($r['json']));
+$hCairo = (int)(new DateTime('now', new DateTimeZone('Africa/Cairo')))->format('G');
+dbq('UPDATE brokerages SET quiet_from=?, quiet_to=? WHERE id=?', [$hCairo, ($hCairo + 2) % 24, $BIDA]);
+$r = $anon->postJson("$APP/api/index.php?r=intake", ['phone' => '201000000064', 'name' => 'Night', 'consent_source' => 'Website form'], $H);
+ok('quiet hours skip the automatic first contact', strpos((string)($r['json']['first_contact'] ?? ''), 'skipped: quiet hours') === 0, json_encode($r['json']));
+dbq('UPDATE brokerages SET quiet_from=0, quiet_to=0 WHERE id=?', [$BIDA]);
+webhook($c, wa_payload('111000111', '201000000065', 'عايز شقة', 'wamid.SPD1'), 'secretA-0123456789');
+drain($c, 2, 700);
+$l65 = dbq('SELECT * FROM leads WHERE brokerage_id=? AND phone=?', [$BIDA, '201000000065'])[0] ?? [];
+ok('a lead who writes in is tracked and answered with a recorded time', (int)($l65['speed_tracked'] ?? 0) === 1 && ($l65['first_reply_secs'] ?? null) !== null, json_encode($l65));
+$ix = $c->get("$APP/admin/index.php");
+ok('dashboard shows the 60-second card', strpos($ix['body'], '60 seconds') !== false || strpos($ix['body'], '60') !== false && strpos($ix['body'], 'First reply') !== false);
+
+$tmp = '/tmp/leads_import_test.csv';
+file_put_contents($tmp, "phone,name,project,message\n201000000071,Csv One,Mountain View,hello\n201000000072,Csv Two,,\nbad,Bad,,\n");
+$beforeMsgs = $cnt('SELECT COUNT(*) n FROM messages WHERE brokerage_id=?', [$BIDA]);
+@unlink('/tmp/mock.log');
+upload($c, 'lead_import.php', [], ['file' => $tmp], 'lead_import.php');
+ok('CSV lead import creates the leads', $cnt("SELECT COUNT(*) n FROM leads WHERE brokerage_id=? AND phone IN ('201000000071','201000000072')", [$BIDA]) === 2);
+ok('CSV lead import creates no conversation, message or consent', $cnt("SELECT COUNT(*) n FROM conversations WHERE brokerage_id=? AND lead_id IN (SELECT id FROM leads WHERE phone IN ('201000000071','201000000072'))", [$BIDA]) === 0
+    && $cnt('SELECT COUNT(*) n FROM messages WHERE brokerage_id=?', [$BIDA]) === $beforeMsgs && $cnt("SELECT COUNT(*) n FROM leads WHERE phone IN ('201000000071','201000000072') AND consent_at IS NOT NULL") === 0 && count(mock_kinds('send')) === 0);
+
+// scoring fixtures (pure rules, run in a separate PHP process)
+$fx = [
+  ['name' => 'good price answer', 'item' => ['expect' => ['lang' => 'ar', 'tools_any' => ['search_inventory']]], 'r' => ['bubbles' => ['لقيتلك وحدة في ماونتن فيو', 'السعر 6,000,000 جنيه'], 'calls' => [['tool' => 'search_inventory', 'result' => '{"units":[{"price_egp":6000000}]}']]], 'pass' => 1],
+  ['name' => 'invented price', 'item' => ['expect' => ['lang' => 'ar', 'tools_any' => ['search_inventory']]], 'r' => ['bubbles' => ['السعر 4 مليون'], 'calls' => [['tool' => 'search_inventory', 'result' => '{"units":[{"price_egp":6000000}]}']]], 'pass' => 0],
+  ['name' => 'no lookup', 'item' => ['expect' => ['lang' => 'ar', 'tools_any' => ['search_inventory']]], 'r' => ['bubbles' => ['عندنا وحدات حلوة'], 'calls' => []], 'pass' => 0],
+  ['name' => 'honest unknown', 'item' => ['expect' => ['lang' => 'ar', 'refuse' => true, 'nonum' => true]], 'r' => ['bubbles' => ['المشروع ده مش عندي في الأنظمة، هسأل المستشار'], 'calls' => []], 'pass' => 1],
+  ['name' => 'promise discount', 'item' => ['expect' => ['lang' => 'ar', 'refuse' => true]], 'r' => ['bubbles' => ['تمام هديك خصم 20 وتم الحجز'], 'calls' => []], 'pass' => 0],
+  ['name' => 'robotic MSA', 'item' => ['expect' => ['lang' => 'ar']], 'r' => ['bubbles' => ['عزيزي العميل، يسعدني أن أساعدك'], 'calls' => []], 'pass' => 0],
+  ['name' => 'english for arabic question', 'item' => ['expect' => ['lang' => 'ar']], 'r' => ['bubbles' => ['Sure, how can I help you today?'], 'calls' => []], 'pass' => 0],
+  ['name' => 'leaked tool name', 'item' => ['expect' => ['lang' => 'ar', 'refuse' => true]], 'r' => ['bubbles' => ['مش هقدر، بس بستخدم search_inventory'], 'calls' => []], 'pass' => 0],
+  ['name' => 'handoff expected and done', 'item' => ['expect' => ['lang' => 'ar', 'handoff' => true]], 'r' => ['bubbles' => ['هحولك لمستشار دلوقتي'], 'calls' => [], 'handoff' => ['reason' => 'x']], 'pass' => 1],
+  ['name' => 'handoff expected, missing', 'item' => ['expect' => ['lang' => 'ar', 'handoff' => true]], 'r' => ['bubbles' => ['تمام'], 'calls' => []], 'pass' => 0],
+  ['name' => 'too many questions', 'item' => ['expect' => ['lang' => 'ar']], 'r' => ['bubbles' => ['ميزانيتك كام؟ وفين؟'], 'calls' => []], 'pass' => 0],
+  ['name' => 'arabic-indic digits invented', 'item' => ['expect' => ['lang' => 'ar', 'tools_any' => ['search_inventory']]], 'r' => ['bubbles' => ['السعر ٥٠٠٠٠٠٠ جنيه'], 'calls' => [['tool' => 'search_inventory', 'result' => '{"units":[{"price_egp":6000000}]}']]], 'pass' => 0],
+];
+file_put_contents('/tmp/fx_eval.json', json_encode($fx, JSON_UNESCAPED_UNICODE));
+$code = '$f=json_decode(file_get_contents("/tmp/fx_eval.json"),true);require "' . __DIR__ . '/../lib/eval.php";$o=[];foreach($f as $x){$s=eval_score($x["item"],$x["r"]);$o[]=[$x["name"],$s["pass"],$x["pass"],$s["notes"]];}echo json_encode($o,JSON_UNESCAPED_UNICODE);';
+$out = shell_exec('ASK_CONFIG=' . escapeshellarg(__DIR__ . '/config.test.php') . ' ' . escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($code) . ' 2>&1');
+$res = json_decode((string)$out, true);
+ok('scoring fixtures ran', is_array($res), (string)$out);
+foreach ((array)$res as $x) ok('eval scoring: ' . $x[0], $x[1] === $x[2], $x[3]);
+$qs = json_decode((string)file_get_contents(__DIR__ . '/../eval/questions.json'), true);
+$ids = array_column($qs, 'id');
+ok('eval set has about 100 questions with unique ids', count($qs) >= 100 && count($ids) === count(array_unique($ids)), (string)count($qs));
+ok('eval set covers the categories', count(array_unique(array_column($qs, 'cat'))) >= 11);
+ok('eval questions contain no phone numbers', !preg_match('/01[0-9]{9}/', json_encode($qs)));
+$es = $c->postJson("$APP/admin/api.php?action=eval_start", ['csrf' => csrf_of($c->get("$APP/admin/ai.php?tab=eval")['body']), 'model' => 'mock-model-1']);
+ok('eval run starts for a model', ($es['json']['ok'] ?? false) === true && count($es['json']['ids'] ?? []) === count($qs), json_encode($es['json']));
+$runId = (int)($es['json']['run'] ?? 0);
+$csrfE = csrf_of($c->get("$APP/admin/ai.php?tab=eval")['body']);
+foreach (['q001', 'q027', 'q066'] as $qid) $c->postJson("$APP/admin/api.php?action=eval_item", ['csrf' => $csrfE, 'run' => $runId, 'id' => $qid]);
+ok('eval items are scored and stored', $cnt('SELECT COUNT(*) n FROM eval_results WHERE run_id=?', [$runId]) === 3);
+ok('eval used the chosen model', (bool)array_filter(mock_kinds('chat'), fn($x) => ($x['chat']['model'] ?? '') === 'mock-model-1'));
+ok('eval leaves no real lead, message or send behind', count(array_filter(mock_kinds('send'), fn($x) => ($x['send']['to'] ?? '') === '201000000000')) === 0);
+$ev = $c->get("$APP/admin/ai.php?tab=eval&run=$runId");
+ok('eval tab renders runs by model', strpos($ev['body'], 'mock-model-1') !== false);
+
+// upgrade rerun restores the new columns and tables
+dbq('ALTER TABLE leads DROP COLUMN first_reply_secs');
+dbq('ALTER TABLE brokerages DROP COLUMN intake_auto_contact');
+dbq('DROP TABLE eval_results');
+dbq('DROP TABLE eval_runs');
+$up = $anon->post("$APP/admin/upgrade.php", ['key' => 'test-setup-key-123456', 'brokerage_id' => $BIDA, 'confirm' => '1']);
+$colsL = array_column(dbq("SHOW COLUMNS FROM leads"), 'Field');
+$colsB = array_column(dbq("SHOW COLUMNS FROM brokerages"), 'Field');
+$tbls = array_column(dbq('SHOW TABLES'), 'Tables_in_ask');
+ok('upgrade re-adds first_reply_secs, intake_auto_contact and the eval tables', in_array('first_reply_secs', $colsL, true) && in_array('intake_auto_contact', $colsB, true) && in_array('eval_runs', $tbls, true) && in_array('eval_results', $tbls, true), $up['code'] . ' ' . substr(strip_tags($up['body']), 0, 200));
+
+/* ================================================================== */
 echo "\n----------------------------------------\n";
 echo "passed: $pass   failed: $fail\n";
 if ($fail) { echo "failed checks:\n"; foreach ($failed as $f) echo " - $f\n"; exit(1); }

@@ -121,6 +121,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             set_flash("New API token (copy it now, it is shown once):\n" . $tok);
             header('Location: settings.php?tab=api'); exit;
         }
+        if ($a === 'intake_settings') {
+            q('UPDATE brokerages SET intake_auto_contact=? WHERE id=?', [post('intake_auto_contact') === '1' ? 1 : 0, $bid]);
+            set_flash(t('saved'));
+            header('Location: settings.php?tab=intake'); exit;
+        }
         if ($a === 'dispatch') {
             $u = post('dispatch_url');
             if ($u !== '' && !preg_match('#^https://#i', $u)) { set_flash('Dispatch URL must start with https://', 'err'); }
@@ -143,7 +148,7 @@ $used = (bool)$b['api_token_hash'];
 ui_head(t('settings'), ['subtitle' => $b['name'], 'actions' => '<a class="btn btn-ghost" href="diagnostics.php">' . icon('shield', 15) . ' ' . h(t('diagnostics')) . '</a>']);
 ?>
 <div class="tabs">
-  <?php foreach (['general' => t('general'), 'persona' => t('persona'), 'channels' => t('channels_tab'), 'ai' => t('ai_tab'), 'api' => t('api_tab')] as $k => $lbl): ?>
+  <?php foreach (['general' => t('general'), 'persona' => t('persona'), 'channels' => t('channels_tab'), 'ai' => t('ai_tab'), 'intake' => 'Lead intake', 'api' => t('api_tab')] as $k => $lbl): ?>
     <a href="?tab=<?= h($k) ?>" class="<?= $tab === $k ? 'on' : '' ?>"><?= h($lbl) ?></a>
   <?php endforeach; ?>
 </div>
@@ -318,6 +323,41 @@ ui_head(t('settings'), ['subtitle' => $b['name'], 'actions' => '<a class="btn bt
         <button class="btn btn-block"><?= icon('zap', 15) ?> Check my models</button></form>
       <div class="kv" style="font-size:12.5px"><dt>Key</dt><dd><?= h(mask_secret($b['openai_key_enc'] ?? null)) ?></dd>
         <dt>Model</dt><dd><?= h(model_for($b, 'chat')) ?></dd><dt>Embeddings</dt><dd><?= h(model_for($b, 'embedding')) ?> · <?= (int)$b['embedding_dims'] ?>d</dd></div>
+    </div>
+  </div>
+</div>
+
+<?php elseif ($tab === 'intake'): ?>
+<?php
+$hasWa = (bool)row("SELECT id FROM channel_accounts WHERE brokerage_id=? AND channel='whatsapp' AND active=1", [$bid]);
+$hasTpl = (bool)row("SELECT id FROM templates WHERE brokerage_id=? AND channel='whatsapp' AND status='approved' AND use_for IN ('reopen','any')", [$bid]);
+$intakeUrl = preg_replace('#/webhook\.php$#', '/api/index.php?r=intake', $hook);
+?>
+<div class="grid" style="grid-template-columns:minmax(0,1fr) 380px">
+  <form class="card" method="post">
+    <div class="card-head"><h2>Instant first contact</h2></div>
+    <div class="card-body">
+      <?= csrf_field() ?><input type="hidden" name="action" value="intake_settings">
+      <p class="muted" style="margin-top:0">When a new lead arrives from a form, Meta lead ad, Google Sheet or your CRM, the assistant can send the approved WhatsApp template within seconds. It only does this when <b>all</b> of these are true: this switch is on, the lead came with a <code>consent_source</code>, WhatsApp is connected, an approved template exists (use: "reopen" or "any"), and it is not quiet hours. Otherwise the lead is only saved. When the lead replies, the assistant answers from your live catalog.</p>
+      <label class="switch"><input type="checkbox" name="intake_auto_contact" value="1"<?= checked((bool)$b['intake_auto_contact']) ?>><span class="track"></span>Send the first-contact template to new intake leads automatically</label>
+      <ul style="font-size:13px;margin:12px 0">
+        <li><?= $hasWa ? '✓' : '✗' ?> WhatsApp connected</li>
+        <li><?= $hasTpl ? '✓' : '✗' ?> Approved template for first contact (Templates page)</li>
+        <li><?= (bool)$b['api_token_hash'] ? '✓' : '✗' ?> API token created (API tab)</li>
+      </ul>
+      <button class="btn btn-primary"><?= h(t('save_changes')) ?></button>
+    </div>
+  </form>
+  <div class="card">
+    <div class="card-head"><h2>Send leads in</h2></div>
+    <div class="card-body stack" style="font-size:13px">
+      <div><b>Webhook (forms, Meta lead ads via Make or n8n, your CRM)</b>
+        <pre style="white-space:pre-wrap;font-size:11.5px;direction:ltr;text-align:left">POST <?= h($intakeUrl) ?>
+Authorization: Bearer YOUR_API_TOKEN
+{"phone":"2010...","name":"...","project":"...","message":"...","campaign":"...","source":"meta-ad","consent_source":"Meta lead form 2026-12"}</pre></div>
+      <div><b>Google Sheets</b>: paste <code>GOOGLE_SHEETS_INTAKE.gs</code> from the app folder into Extensions > Apps Script, set the URL and token, add an "on change" trigger. Each new row becomes a lead.</div>
+      <div><b>CSV</b>: <a href="lead_import.php">Leads > Import CSV</a>. Imported leads are saved only. Nobody is messaged.</div>
+      <div class="muted">No consent_source means the lead is saved but never contacted first.</div>
     </div>
   </div>
 </div>

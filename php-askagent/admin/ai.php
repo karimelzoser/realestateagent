@@ -9,7 +9,7 @@ $me = admin_user();
 $b = need_brokerage();
 $bid = (int)$b['id'];
 $tab = get('tab', 'actions');
-if (!in_array($tab, ['actions', 'test', 'runs', 'approvals'], true)) $tab = 'actions';
+if (!in_array($tab, ['actions', 'test', 'eval', 'runs', 'approvals'], true)) $tab = 'actions';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $act = post('action');
@@ -35,7 +35,7 @@ $b = get_brokerage($bid);
 $modes = action_modes($b);
 $pend = pending_count($bid);
 ui_head(t('ai_control'), ['subtitle' => $b['name']]);
-$tabs = ['actions' => 'What it may do', 'test' => 'Test chat', 'runs' => 'AI runs', 'approvals' => 'Approvals' . ($pend ? " ($pend)" : '')];
+$tabs = ['actions' => 'What it may do', 'test' => 'Test chat', 'eval' => 'Eval', 'runs' => 'AI runs', 'approvals' => 'Approvals' . ($pend ? " ($pend)" : '')];
 ?>
 <div class="tabs">
   <?php foreach ($tabs as $k => $lbl): ?><a href="?tab=<?= h($k) ?>" class="<?= $tab === $k ? 'on' : '' ?>"><?= h($lbl) ?></a><?php endforeach; ?>
@@ -82,6 +82,46 @@ $tabs = ['actions' => 'What it may do', 'test' => 'Test chat', 'runs' => 'AI run
 </div>
 <script type="application/json" id="t-boot"><?= json_encode(['csrf' => csrf()]) ?></script>
 <script src="../assets/aitest.js?v=<?= h(ASK_VERSION) ?>" defer></script>
+
+<?php elseif ($tab === 'eval'): ?>
+<?php require_once __DIR__ . '/../lib/eval.php';
+$evRuns = rows('SELECT * FROM eval_runs WHERE brokerage_id=? ORDER BY id DESC LIMIT 12', [$bid]);
+$evShow = (int)get('run', $evRuns ? (string)$evRuns[0]['id'] : '0');
+$evQ = eval_questions(); ?>
+<div class="card" style="max-width:900px;margin-bottom:12px">
+  <div class="card-head"><h2>Egyptian Arabic eval (<?= count($evQ) ?> questions)</h2></div>
+  <div class="card-body">
+    <p class="muted" style="margin-top:0">Runs every question through the real assistant with your catalog and knowledge, nothing is sent or saved to leads. Each answer is scored on grounding (prices come from the catalog), refusal (says it does not know, never promises discounts or holds) and dialect (Egyptian Arabic, short bubbles, no robotic phrases). Run it once per model to compare. A full run makes about <?= count($evQ) ?> model calls and costs real money.</p>
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      <input class="input" id="e-model" placeholder="Model (blank = current: <?= h(model_for($b, 'chat')) ?>)" style="max-width:300px">
+      <input class="input" id="e-judge" placeholder="Judge model for naturalness (optional)" style="max-width:300px">
+      <button class="btn btn-primary" id="e-go" type="button">Run eval</button>
+    </div>
+    <div id="e-status" class="muted" style="margin-top:10px"></div>
+  </div>
+</div>
+<script type="application/json" id="e-boot"><?= json_encode(['csrf' => csrf()]) ?></script>
+<script src="../assets/eval.js?v=<?= h(ASK_VERSION) ?>" defer></script>
+<?php if ($evRuns): ?>
+<div class="card" style="max-width:900px;margin-bottom:12px"><div class="card-head"><h2>Runs</h2></div><div class="card-body" style="overflow:auto">
+  <table class="table"><tr><th>Run</th><th>Model</th><th>Answered</th><th>Pass</th><th>Grounding</th><th>Refusal</th><th>Dialect</th><th>Judge</th><th>Avg ms</th></tr>
+  <?php foreach ($evRuns as $er): $t = eval_summary((int)$er['id'])['total']; $n = (int)$t['n']; $pc = fn($x) => $n ? round(100 * (int)$x / $n) . '%' : '-'; ?>
+    <tr><td><a href="?tab=eval&run=<?= (int)$er['id'] ?>">#<?= (int)$er['id'] ?></a> <span class="muted"><?= h($er['created_at']) ?></span></td><td><?= h($er['model']) ?></td><td><?= $n ?>/<?= (int)$er['total'] ?></td>
+    <td><b><?= $pc($t['p']) ?></b></td><td><?= $pc($t['g']) ?></td><td><?= $pc($t['r']) ?></td><td><?= $pc($t['d']) ?></td><td><?= $t['j'] !== null ? number_format((float)$t['j'], 1) : '-' ?></td><td><?= (int)$t['ms'] ?></td></tr>
+  <?php endforeach; ?></table>
+</div></div>
+<?php $sel = row('SELECT * FROM eval_runs WHERE id=? AND brokerage_id=?', [$evShow, $bid]); if ($sel): $sm2 = eval_summary((int)$sel['id']); ?>
+<div class="card" style="max-width:900px"><div class="card-head"><h2>Run #<?= (int)$sel['id'] ?> by category (<?= h($sel['model']) ?>)</h2></div><div class="card-body" style="overflow:auto">
+  <table class="table"><tr><th>Category</th><th>Pass</th><th>Grounding</th><th>Refusal</th><th>Dialect</th></tr>
+  <?php foreach ($sm2['cats'] as $c): ?><tr><td><?= h($c['category']) ?></td><td><?= (int)$c['p'] ?>/<?= (int)$c['n'] ?></td><td><?= (int)$c['g'] ?></td><td><?= (int)$c['r'] ?></td><td><?= (int)$c['d'] ?></td></tr><?php endforeach; ?></table>
+  <h3 style="margin-top:16px">Failures</h3>
+  <?php foreach (rows('SELECT * FROM eval_results WHERE run_id=? AND pass=0 ORDER BY qid LIMIT 80', [(int)$sel['id']]) as $f): ?>
+    <details style="margin:6px 0"><summary><?= h($f['qid']) ?> <?= h($f['question']) ?> <span class="muted">(<?= h($f['notes']) ?>)</span></summary><pre style="white-space:pre-wrap"><?= h($f['answer']) ?>
+
+tools: <?= h($f['tools']) ?></pre></details>
+  <?php endforeach; ?>
+</div></div>
+<?php endif; endif; ?>
 
 <?php elseif ($tab === 'runs'): ?>
 <?php $runs = rows('SELECT * FROM ai_runs WHERE brokerage_id=? ORDER BY id DESC LIMIT 60', [$bid]); ?>

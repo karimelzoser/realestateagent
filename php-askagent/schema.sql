@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS brokerages (
   tts_model VARCHAR(60) NULL,
   tts_provider VARCHAR(10) NULL,
   gemini_key_enc TEXT NULL,
+  intake_auto_contact TINYINT(1) NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_token (api_token_hash)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -226,6 +227,8 @@ CREATE TABLE IF NOT EXISTS leads (
   followups_sent TINYINT UNSIGNED NOT NULL DEFAULT 0,
   last_inbound_at DATETIME NULL,
   last_outbound_at DATETIME NULL,
+  speed_tracked TINYINT(1) NOT NULL DEFAULT 0,
+  first_reply_secs INT UNSIGNED NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY uq_lead (brokerage_id, phone),
@@ -426,4 +429,32 @@ CREATE TABLE IF NOT EXISTS system_events (
   message VARCHAR(500) NOT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   KEY idx_b (brokerage_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Answer-quality test runs (AI control > Eval): one run per model, one row per question.
+CREATE TABLE IF NOT EXISTS eval_runs (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  brokerage_id INT UNSIGNED NOT NULL,
+  model VARCHAR(60) NOT NULL,
+  judge VARCHAR(60) NOT NULL DEFAULT '',
+  total SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_er (brokerage_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS eval_results (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  run_id INT UNSIGNED NOT NULL,
+  qid VARCHAR(20) NOT NULL,
+  category VARCHAR(30) NOT NULL,
+  question TEXT NOT NULL,
+  answer TEXT NULL,
+  tools VARCHAR(190) NULL,
+  grounding VARCHAR(4) NULL,
+  refusal VARCHAR(4) NULL,
+  dialect VARCHAR(4) NULL,
+  judge_score TINYINT NULL,
+  pass TINYINT(1) NOT NULL DEFAULT 0,
+  notes VARCHAR(500) NULL,
+  latency_ms INT UNSIGNED NOT NULL DEFAULT 0,
+  UNIQUE KEY uq_er (run_id, qid)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

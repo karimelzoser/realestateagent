@@ -13,6 +13,7 @@ function find_or_create_lead(int $bid, string $phone, ?string $name = null, ?str
         q('INSERT INTO leads (brokerage_id, phone, name, source, consent_at, consent_source, stage_key, status) VALUES (?,?,?,?,?,?,?,?)',
           [$bid, $phone, $name ? mb_substr($name, 0, 190) : null, mb_substr($source, 0, 60), $consentSource ? now() : null, $consentSource, 'new', 'new']);
         $lead = row('SELECT * FROM leads WHERE brokerage_id=? AND phone=?', [$bid, $phone]);
+        if ($lead && in_array($source, ['whatsapp', 'instagram', 'messenger'], true)) { q('UPDATE leads SET speed_tracked=1 WHERE id=?', [(int)$lead['id']]); $lead['speed_tracked'] = 1; }
         if ($lead) activity($bid, (int)$lead['id'], null, 'lead_created', 'Lead created from ' . $source);
         return $lead;
     }

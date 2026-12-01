@@ -4,7 +4,7 @@ declare(strict_types=1);
  * ASK CRM v3 - bootstrap: config, database, helpers, secrets, rate limiting, schema install.
  */
 define('ASK_ROOT', dirname(__DIR__));
-define('ASK_VERSION', '3.2.0');
+define('ASK_VERSION', '3.3.0');
 mb_internal_encoding('UTF-8');
 
 /** Config lives outside the web root when possible: <site>/ask-config.php, else askagent/config.php. */

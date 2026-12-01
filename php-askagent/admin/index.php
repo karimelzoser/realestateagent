@@ -86,6 +86,15 @@ $median = $s['median_reply_sec'] === null ? '—' : ($s['median_reply_sec'] < 90
 </div>
 <?php endif; ?>
 
+<?php $sp = speed_stats($bid, 7); ?>
+<div class="card" style="margin-bottom:16px"><div class="card-body" style="display:flex;gap:18px;flex-wrap:wrap;align-items:center">
+  <div><div class="muted" style="font-size:12px">First reply within 60 seconds (7 days)</div>
+    <div style="font-size:28px;font-weight:700"><?= $sp['within60_pct'] === null ? '-' : (int)$sp['within60_pct'] . '%' ?></div></div>
+  <div style="font-size:13px"><?= $sp['median'] === null ? 'No tracked leads yet.' : 'Median <b>' . (int)$sp['median'] . ' s</b> · slowest 10%: <b>' . (int)$sp['p90'] . ' s</b> · ' . (int)$sp['answered'] . ' answered of ' . (int)$sp['tracked'] . ' new leads' ?>
+    <?= $sp['unanswered_over_60s'] ? ' · <b style="color:#b45309">' . (int)$sp['unanswered_over_60s'] . ' still waiting over 60 s</b>' : '' ?>
+    <div class="muted" style="font-size:12px">Counts leads who wrote in, and intake leads contacted automatically. Held-for-approval replies and imported lists are not counted as fast.</div></div>
+</div></div>
+
 <div class="grid grid-4" style="margin-bottom:16px">
   <?= kpi(t('kpi_open_chats'), (string)$s['open_chats'], $s['unread'] . ' ' . t('filter_unread'), 'inbox', '') ?>
   <?= kpi(t('kpi_new_leads_today'), (string)$s['new_leads_today'], $s['ai_today'] . ' ' . t('kpi_ai_replies'), 'users') ?>

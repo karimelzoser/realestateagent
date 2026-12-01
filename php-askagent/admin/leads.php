@@ -24,7 +24,7 @@ ui_head(t('leads'), ['subtitle' => count($leads) . ' ' . t('leads'), 'actions' =
     . '<select class="select" name="stage" data-autosubmit style="max-width:170px"><option value="">' . h(t('all')) . '</option>'
     . implode('', array_map(fn($st) => '<option value="' . h($st['stage_key']) . '"' . sel($stage, (string)$st['stage_key']) . '>' . h(pick($st, 'name_en', 'name_ar')) . '</option>', $stagesList))
     . '</select><button class="btn">' . h(t('search')) . '</button>'
-    . '<a class="btn btn-primary" href="lead.php?new=1">' . icon('plus', 15) . ' ' . h(t('new_lead')) . '</a></form>']);
+    . '<a class="btn btn-ghost" href="lead_import.php">' . h('Import CSV') . '</a><a class="btn btn-primary" href="lead.php?new=1">' . icon('plus', 15) . ' ' . h(t('new_lead')) . '</a></form>']);
 ?>
 <div class="card">
   <?php if (!$leads): ?>

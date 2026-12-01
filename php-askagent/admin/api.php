@@ -162,6 +162,32 @@ try {
               'latency_ms' => $res['meta']['latency_ms'] ?? 0, 'reply_mode' => tool_mode($b, '_replies')]);
     }
 
+    if ($action === 'eval_start') {
+        require_once __DIR__ . '/../lib/eval.php';
+        $mdl = trim((string)($in['model'] ?? ''));
+        if ($mdl !== '' && !preg_match('/^[A-Za-z0-9._:-]{2,60}$/', $mdl)) jout(['ok' => false, 'error' => 'Model name looks wrong.'], 400);
+        $jm = trim((string)($in['judge'] ?? ''));
+        if ($jm !== '' && !preg_match('/^[A-Za-z0-9._:-]{2,60}$/', $jm)) jout(['ok' => false, 'error' => 'Judge model name looks wrong.'], 400);
+        if (!brokerage_openai_key($b)) jout(['ok' => false, 'error' => 'No OpenAI key is saved for this brokerage (Settings, AI).'], 200);
+        $qs = eval_questions();
+        $run = eval_start($bid, $mdl !== '' ? $mdl : model_for($b, 'chat'), $jm);
+        jout(['ok' => true, 'run' => $run, 'ids' => array_column($qs, 'id')]);
+    }
+    if ($action === 'eval_item') {
+        require_once __DIR__ . '/../lib/eval.php';
+        $run = (int)($in['run'] ?? 0);
+        $er = row('SELECT * FROM eval_runs WHERE id=? AND brokerage_id=?', [$run, $bid]);
+        if (!$er) jout(['ok' => false, 'error' => 'run not found'], 404);
+        $item = null;
+        foreach (eval_questions() as $qq) if ($qq['id'] === (string)($in['id'] ?? '')) { $item = $qq; break; }
+        if (!$item) jout(['ok' => false, 'error' => 'question not found'], 404);
+        @set_time_limit(120);
+        $r = eval_run_item($b, $item, (string)$er['model']);
+        $js = ($r['ok'] && $er['judge'] !== '') ? eval_judge($b, (string)$er['judge'], $item, $r['answer']) : null;
+        eval_record($run, $item, $r, $js);
+        jout(['ok' => true, 'pass' => (int)$r['pass'], 'notes' => $r['notes']]);
+    }
+
     if ($action === 'markread') {
         conv_mark_read($bid, (int)($in['conv'] ?? 0));
         jout(['ok' => true]);

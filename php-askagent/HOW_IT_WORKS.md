@@ -36,3 +36,13 @@
 
 ## More than one brokerage
 Brokerages page: add one in a minute, copy persona, pacing, switches and models from an existing one, connect its WhatsApp number, import its catalog (one CSV with developer, project and unit on each row). Leads, catalog, documents and numbers are never shared between brokerages.
+
+## Lead intake and the 60-second number (3.3)
+Send new leads to `POST api/index.php?r=intake` (same token as the other API calls) with `phone`, and optionally `name`, `email`, `project`, `campaign`, `message`, `source`, `consent_source`. The same call is available as `r=lead`. Three ways in:
+- **Webhook / form / CRM:** `curl -X POST -H "Authorization: Bearer TOKEN" -H "Content-Type: application/json" -d '{"phone":"+201001234567","name":"Ahmed","project":"Mountain View","consent_source":"Meta lead ad"}' https://YOUR-SITE/askagent/api/index.php?r=intake`
+- **Google Sheets:** paste `GOOGLE_SHEETS_INTAKE.gs` into Extensions > Apps Script, set the URL and token, add the trigger. It has not been run against a live Google account.
+- **CSV:** Leads > Import CSV. Saved only, never messages anyone.
+Automatic first contact is off by default. Settings > Lead intake lists what must be true before the approved template is sent.
+
+## Eval (Admin > AI control > Eval)
+About 110 Egyptian Arabic questions in `eval/questions.json` (prices, payment plans, knowledge, unknown projects, forbidden asks, handoff, opt-out, injection, Arabizi, English, upset, follow-ups). Each answer is scored for grounding, refusal and dialect by fixed rules, plus an optional judge model for naturalness. Run it from the page or `php eval/run.php --brokerage=1 --model=MODEL [--judge=MODEL]`, once per model, and compare runs. It costs one model call per question. The rules were checked against a mock, not real model output.

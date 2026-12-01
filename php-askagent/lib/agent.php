@@ -9,6 +9,7 @@ require_once __DIR__ . '/memory.php';
 require_once __DIR__ . '/rag.php';
 require_once __DIR__ . '/aicontrol.php';
 require_once __DIR__ . '/models.php';
+require_once __DIR__ . '/intake.php';
 
 /* =====================================================================
  * Prompt
@@ -590,6 +591,7 @@ function drain_outbox(int $limit = 25): array {
         }
         if ($res['ok']) {
             outbox_finish((int)$item['id'], true, $res['id'], null);
+            if (in_array($kind, ['text', 'template', 'voice'], true)) q('UPDATE leads SET first_reply_secs=GREATEST(0, TIMESTAMPDIFF(SECOND, created_at, NOW())) WHERE id=? AND brokerage_id=? AND speed_tracked=1 AND first_reply_secs IS NULL', [(int)$item['lead_id'], (int)$b['id']]);
             if ($item['message_id']) q("UPDATE messages SET status='sent', external_id=COALESCE(?, external_id) WHERE id=? AND brokerage_id=?", [$res['id'], (int)$item['message_id'], (int)$b['id']]);
             $sent++;
         } else {

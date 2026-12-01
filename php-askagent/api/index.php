@@ -5,7 +5,7 @@ declare(strict_types=1);
  *
  *   POST/GET api/?r=cron          X-Cron-Key: <cron_key>       (drains the outbox, runs follow-ups for every brokerage)
  *   POST     api/?r=ping          Bearer <token>
- *   POST     api/?r=lead          create/update a lead from a form or ad
+ *   POST     api/?r=lead          create/update a lead from a form, ad or sheet (alias: intake). Fields: phone, name, email, project, message, campaign, source, consent_source
  *   POST     api/?r=handoff       pause the AI for one lead and flag a human
  *   POST     api/?r=handback      give the conversation back to the AI
  *   POST     api/?r=message       log a message sent outside the CRM (or send one through it)
@@ -59,13 +59,11 @@ try {
             out(['ok' => true, 'brokerage' => $b['name'], 'version' => ASK_VERSION, 'time' => now()]);
 
         /* Create or update a lead from a web form, ad or external workflow. */
+        case 'intake':
         case 'lead': {
-            $phone = normalize_phone((string)($in['phone'] ?? ''));
-            if (strlen($phone) < 8 || strlen($phone) > 15) out(['error' => 'valid phone required'], 400);
-            $src = trim((string)($in['consent_source'] ?? ''));
-            $lead = find_or_create_lead($bid, $phone, ($in['name'] ?? null) ?: null, $src !== '' ? mb_substr($src, 0, 190) : null, (string)($in['source'] ?? 'inbound'));
-            if (is_array($in['lead_updates'] ?? null)) apply_lead_updates($bid, (int)$lead['id'], $in['lead_updates']);
-            out(['ok' => true, 'lead_id' => (int)$lead['id'], 'has_consent_record' => (bool)$lead['consent_at'] || $src !== '']);
+            $res = intake_lead($b, $in);
+            if (empty($res['ok'])) out(['error' => $res['error']], (int)($res['code'] ?? 400));
+            out($res);
         }
 
         /* A consultant takes over: the AI stops answering this lead on every channel. */
