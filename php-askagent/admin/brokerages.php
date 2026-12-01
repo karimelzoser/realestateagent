@@ -20,8 +20,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $isOwner && post('action') === 'cre
     $copied = [];
     if ($src) {
         $cols = ['tone', 'dialect', 'emoji_level', 'reply_speed', 'max_bubbles', 'voice_reply', 'voice_name', 'ack_reaction', 'followup_enabled', 'followup_hours',
-                 'quiet_from', 'quiet_to', 'extra_instructions', 'handoff_value_egp', 'chat_model', 'embedding_model', 'embedding_dims', 'action_modes', 'brand_color', 'logo_url'];
-        if (post('copy_key') === '1') $cols[] = 'openai_key_enc';
+                 'quiet_from', 'quiet_to', 'extra_instructions', 'handoff_value_egp', 'chat_model', 'vision_model', 'stt_model', 'tts_model', 'tts_provider', 'embedding_model', 'embedding_dims', 'action_modes', 'brand_color', 'logo_url'];
+        if (post('copy_key') === '1') { $cols[] = 'openai_key_enc'; $cols[] = 'gemini_key_enc'; }
         $set = implode(',', array_map(fn($c) => "$c=?", $cols));
         q("UPDATE brokerages SET $set WHERE id=?", array_merge(array_map(fn($c) => $src[$c], $cols), [$new]));
         $copied[] = 'persona, pacing, AI switches, models' . (post('copy_key') === '1' ? ', OpenAI key' : '');

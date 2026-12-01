@@ -10,6 +10,7 @@ $checks = [];
 $add = function (string $name, bool $ok, string $detail = '', bool $warnOnly = false) use (&$checks) {
     $checks[] = ['name' => $name, 'ok' => $ok, 'detail' => $detail, 'warn' => $warnOnly];
 };
+require_once __DIR__ . '/../lib/models.php';
 $add('PHP 8.1 or newer', version_compare(PHP_VERSION, '8.1', '>='), PHP_VERSION);
 foreach (['curl', 'mbstring', 'openssl', 'pdo_mysql', 'zip', 'fileinfo', 'json'] as $ext) $add('Extension: ' . $ext, extension_loaded($ext));
 $cfgFile = config_path() ?: '';
@@ -37,6 +38,15 @@ try {
     $add('Database connection', false, $e->getMessage());
 }
 if ($b) {
+    foreach (model_warnings($b) as $w) $add('Model retiring: ' . $w['label'] . ' (' . $w['model'] . ')', false, $w['expired'] ? 'retired on ' . $w['date'] . ', switch it in Settings, AI' : 'retires ' . $w['date'] . ' (' . $w['days'] . ' days), switch it in Settings, AI', true);
+    $runs7 = row("SELECT COUNT(*) n, SUM(ok=0) bad FROM ai_runs WHERE brokerage_id=? AND source='live' AND created_at > DATE_SUB(NOW(), INTERVAL 1 DAY)", [$bid]);
+    $add('AI answers failing (last 24h)', (int)($runs7['bad'] ?? 0) === 0, (int)($runs7['bad'] ?? 0) . ' failed of ' . (int)($runs7['n'] ?? 0) . ' live runs. See AI control > AI runs.', true);
+    $stuck = (int)val("SELECT COUNT(*) FROM outbox WHERE brokerage_id=? AND state='queued' AND send_after < DATE_SUB(NOW(), INTERVAL 10 MINUTE)", [$bid], 0);
+    $add('No messages stuck in the send queue', $stuck === 0, $stuck . ' waiting more than 10 minutes: cron may not be running');
+    $failedSends = (int)val("SELECT COUNT(*) FROM outbox WHERE brokerage_id=? AND state='failed' AND created_at > DATE_SUB(NOW(), INTERVAL 1 DAY)", [$bid], 0);
+    $add('Failed sends (last 24h)', $failedSends === 0, $failedSends . ' failed', true);
+    $held = pending_count($bid);
+    $add('Nothing waiting for approval', $held === 0, $held . ' held in AI control > Approvals', true);
     $accs = rows('SELECT channel, external_id, token_enc, app_secret_enc, verify_token FROM channel_accounts WHERE brokerage_id=? AND active=1', [$bid]);
     $add('Channel connected', (bool)$accs, $accs ? implode(', ', array_column($accs, 'channel')) : 'add WhatsApp, Instagram or Messenger in Settings');
     foreach ($accs as $a) {

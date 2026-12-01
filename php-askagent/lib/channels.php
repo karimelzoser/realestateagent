@@ -6,6 +6,7 @@ declare(strict_types=1);
  * are handled the same way for every brokerage. Credentials are per channel account.
  */
 require_once __DIR__ . '/inbox.php';
+require_once __DIR__ . '/models.php';
 
 function channel_account(int $bid, string $channel, ?int $accountId = null): ?array {
     if ($accountId) {
@@ -191,7 +192,7 @@ function ch_download_media(array $acc, string $mediaId): array {
 function transcribe_voice(array $b, string $bytes, string $mime, string $name = 'voice.ogg'): ?string {
     $key = brokerage_openai_key($b);
     if (!$key) { log_event((int)$b['id'], 'error', 'Voice note received but no OpenAI key is saved.'); return null; }
-    $model = (string)cfg('transcribe_model', 'whisper-1');
+    $model = model_for($b, 'stt');
     $r = http_multipart(openai_base() . '/audio/transcriptions', ['Authorization: Bearer ' . $key],
         ['model' => $model, 'language' => 'ar'], ['file' => ['bytes' => $bytes, 'mime' => $mime ?: 'audio/ogg', 'name' => $name]], 90);
     if ($r['code'] >= 200 && $r['code'] < 300 && !empty($r['json']['text'])) return trim((string)$r['json']['text']);
@@ -201,19 +202,44 @@ function transcribe_voice(array $b, string $bytes, string $mime, string $name = 
 
 /** Text to speech for voice replies. Returns ['ok','bytes','mime'] or ['ok'=>false,'error']. */
 function tts_say(array $b, string $text): array {
+    $prov = tts_provider($b);
+    if ($prov === 'off') return ['ok' => false, 'error' => 'voice replies off', 'bytes' => '', 'mime' => ''];
+    if ($prov === 'gemini') return tts_gemini($b, $text);
     $key = brokerage_openai_key($b);
     if (!$key) return ['ok' => false, 'error' => 'no key', 'bytes' => '', 'mime' => ''];
     $voice = in_array((string)($b['voice_name'] ?? ''), ['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'], true) ? $b['voice_name'] : 'alloy';
     $ch = curl_init(openai_base() . '/audio/speech');
     curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 60,
         CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $key, 'Content-Type: application/json'],
-        CURLOPT_POSTFIELDS => json_encode(['model' => (string)cfg('tts_model', 'tts-1'), 'voice' => $voice, 'input' => mb_substr($text, 0, 1200), 'response_format' => 'opus'], JSON_UNESCAPED_UNICODE)]);
+        CURLOPT_POSTFIELDS => json_encode(['model' => model_for($b, 'tts'), 'voice' => $voice, 'input' => mb_substr($text, 0, 1200), 'response_format' => 'opus'], JSON_UNESCAPED_UNICODE)]);
     $res = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); $err = curl_error($ch); curl_close($ch);
     if ($code < 200 || $code >= 300 || !is_string($res) || $res === '') {
-        log_event((int)$b['id'], 'warn', 'Voice reply failed: HTTP ' . $code . ' ' . $err);
+        log_event((int)$b['id'], 'warn', 'Voice reply failed (' . model_for($b, 'tts') . '): HTTP ' . $code . ' ' . $err . ' - sent as text instead.');
         return ['ok' => false, 'error' => 'HTTP ' . $code, 'bytes' => '', 'mime' => ''];
     }
     return ['ok' => true, 'bytes' => $res, 'mime' => 'audio/ogg', 'error' => null];
+}
+
+/** Gemini speech: returns raw PCM; WhatsApp needs ogg/opus, so ffmpeg must exist on the server. Falls back to text otherwise. */
+function tts_gemini(array $b, string $text): array {
+    $fail = function (string $why) use ($b): array { log_event((int)$b['id'], 'warn', 'Gemini voice reply failed: ' . $why . ' - sent as text instead.'); return ['ok' => false, 'error' => $why, 'bytes' => '', 'mime' => '']; };
+    $key = gemini_key($b);
+    if (!$key) return $fail('no Gemini key saved');
+    if (!function_exists('exec') || !preg_match('/ffmpeg/', (string)@shell_exec('command -v ffmpeg 2>/dev/null'))) return $fail('ffmpeg is not installed on this server');
+    $r = http_json('POST', gemini_base() . '/models/' . rawurlencode(model_for($b, 'tts')) . ':generateContent', ['x-goog-api-key: ' . $key], [
+        'contents' => [['parts' => [['text' => mb_substr($text, 0, 1200)]]]],
+        'generationConfig' => ['responseModalities' => ['AUDIO'], 'speechConfig' => ['voiceConfig' => ['prebuiltVoiceConfig' => ['voiceName' => (string)cfg('gemini_voice', 'Kore')]]]]], 60);
+    $b64 = $r['json']['candidates'][0]['content']['parts'][0]['inlineData']['data'] ?? '';
+    if ($r['code'] !== 200 || $b64 === '') return $fail('HTTP ' . $r['code']);
+    $pcm = base64_decode((string)$b64, true);
+    if ($pcm === false || $pcm === '') return $fail('empty audio');
+    $in = tempnam(sys_get_temp_dir(), 'gm') ?: ''; $out = $in . '.ogg';
+    file_put_contents($in, $pcm);
+    @exec('ffmpeg -y -loglevel error -f s16le -ar 24000 -ac 1 -i ' . escapeshellarg($in) . ' -c:a libopus -b:a 32k ' . escapeshellarg($out) . ' 2>&1', $o, $rc);
+    $bytes = is_file($out) ? (string)file_get_contents($out) : '';
+    @unlink($in); @unlink($out);
+    if ($rc !== 0 || $bytes === '') return $fail('audio conversion failed');
+    return ['ok' => true, 'bytes' => $bytes, 'mime' => 'audio/ogg', 'error' => null];
 }
 
 /** Vision: describe an inbound image so the model can talk about it. */
@@ -222,7 +248,7 @@ function describe_image(array $b, string $bytes, string $mime): ?string {
     if (!$key) return null;
     $dataUrl = 'data:' . ($mime ?: 'image/jpeg') . ';base64,' . base64_encode($bytes);
     $r = http_json('POST', openai_base() . '/chat/completions', ['Authorization: Bearer ' . $key],
-        ['model' => (string)cfg('vision_model', 'gpt-4o-mini'), 'max_tokens' => 220, 'messages' => [[
+        ['model' => model_for($b, 'vision'), 'max_tokens' => 220, 'messages' => [[
             'role' => 'user', 'content' => [
                 ['type' => 'text', 'text' => 'Describe this image for a real estate sales assistant in 2-3 short factual sentences. If it is a floor plan, list rooms and areas. If it shows text (an ad, a price list, a screenshot), transcribe the important text. Do not guess.'],
                 ['type' => 'image_url', 'image_url' => ['url' => $dataUrl]],

@@ -62,6 +62,11 @@ CREATE TABLE IF NOT EXISTS brokerages (
   embedding_model VARCHAR(60) NOT NULL DEFAULT 'text-embedding-3-small',
   embedding_dims SMALLINT UNSIGNED NOT NULL DEFAULT 512,
   action_modes TEXT NULL,
+  vision_model VARCHAR(60) NULL,
+  stt_model VARCHAR(60) NULL,
+  tts_model VARCHAR(60) NULL,
+  tts_provider VARCHAR(10) NULL,
+  gemini_key_enc TEXT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_token (api_token_hash)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

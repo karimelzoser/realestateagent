@@ -104,6 +104,8 @@ if ($ran) {
                     'logo_url' => 'VARCHAR(300) NULL',
                     'dispatch_url' => 'VARCHAR(300) NULL',
                     'action_modes' => 'TEXT NULL',
+                    'vision_model' => 'VARCHAR(60) NULL', 'stt_model' => 'VARCHAR(60) NULL', 'tts_model' => 'VARCHAR(60) NULL',
+                    'tts_provider' => 'VARCHAR(10) NULL', 'gemini_key_enc' => 'TEXT NULL',
                 ],
                 'ai_runs' => ['source' => "VARCHAR(10) NOT NULL DEFAULT 'live'", 'detail' => 'MEDIUMTEXT NULL'],
                 'admins' => [

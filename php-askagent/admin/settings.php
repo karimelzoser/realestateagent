@@ -43,25 +43,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             header('Location: settings.php?tab=persona'); exit;
         }
         if ($a === 'ai') {
-            $key = post('openai_key');
-            $sets = 'chat_model=?, embedding_model=?, embedding_dims=?';
-            $vals = [mb_substr(post('chat_model') ?: 'gpt-4o-mini', 0, 60), mb_substr(post('embedding_model') ?: 'text-embedding-3-small', 0, 60),
-                     max(64, min(3072, (int)post('embedding_dims') ?: 512))];
-            if ($key !== '') { $sets .= ', openai_key_enc=?'; $vals[] = enc_secret($key); }
+            $cur = get_brokerage($bid);
+            $pick = function (string $kind, string $field) {
+                $custom = trim(post($field . '_custom'));
+                $v = $custom !== '' ? $custom : post($field);
+                return preg_match('/^[A-Za-z0-9._:-]{2,60}$/', $v) ? $v : model_defaults()[$kind];
+            };
+            $sets = 'chat_model=?, vision_model=?, stt_model=?, embedding_model=?, embedding_dims=?, tts_provider=?, tts_model=?';
+            $tts = explode('|', post('tts_choice') ?: (tts_provider($cur) . '|' . ($cur['tts_model'] ?: 'tts-1')), 2);
+            $prov = in_array($tts[0], ['off', 'openai', 'gemini'], true) ? $tts[0] : 'off';
+            $ttsModel = preg_match('/^[A-Za-z0-9._:-]{2,60}$/', (string)($tts[1] ?? '')) ? $tts[1] : 'off';
+            $gk = post('gemini_key');
+            $hasGemini = $gk !== '' || !empty($cur['gemini_key_enc']);
+            $note = '';
+            if ($prov === 'gemini' && !$hasGemini) { $prov = 'off'; $ttsModel = 'off'; $note = ' Gemini voice stays off until you save a Gemini key.'; }
+            $vals = [$pick('chat', 'chat_model'), $pick('vision', 'vision_model'), $pick('stt', 'stt_model'), $pick('embedding', 'embedding_model'),
+                     max(64, min(3072, (int)post('embedding_dims') ?: 512)), $prov, $ttsModel];
+            if (post('openai_key') !== '') { $sets .= ', openai_key_enc=?'; $vals[] = enc_secret(post('openai_key')); }
+            if ($gk !== '') { $sets .= ', gemini_key_enc=?'; $vals[] = enc_secret($gk); }
             $vals[] = $bid;
             q('UPDATE brokerages SET ' . $sets . ' WHERE id=?', $vals);
-            set_flash(t('saved'));
+            set_flash(t('saved') . $note . ' Press "Check my models" to confirm they work with your key.');
             header('Location: settings.php?tab=ai'); exit;
         }
         if ($a === 'test_openai') {
             $bb = get_brokerage($bid);
-            $k = brokerage_openai_key($bb);
-            if (!$k) { set_flash('Save an OpenAI key first.', 'err'); }
-            else {
-                $r = http_json('POST', openai_base() . '/chat/completions', ['Authorization: Bearer ' . $k],
-                    ['model' => $bb['chat_model'], 'messages' => [['role' => 'user', 'content' => 'Reply with the single word: ok']], 'max_tokens' => 5], 30);
-                set_flash($r['code'] === 200 ? 'OpenAI works with ' . $bb['chat_model'] : 'OpenAI error: HTTP ' . $r['code'] . ' ' . mb_substr((string)($r['json']['error']['message'] ?? $r['raw']), 0, 160), $r['code'] === 200 ? 'ok' : 'err');
-            }
+            $rep = check_models($bb);
+            $lines = [];
+            $allOk = true;
+            foreach ($rep as $lbl => [$okk, $det]) { $lines[] = ($okk === true ? 'OK ' : ($okk === false ? 'FAIL ' : 'NOTE ')) . $lbl . ': ' . $det; if ($okk === false) $allOk = false; }
+            set_flash(implode("\n", $lines), $allOk ? 'ok' : 'err');
             header('Location: settings.php?tab=ai'); exit;
         }
         if ($a === 'channel_save') {
@@ -259,23 +270,54 @@ ui_head(t('settings'), ['subtitle' => $b['name'], 'actions' => '<a class="btn bt
       <?= csrf_field() ?><input type="hidden" name="action" value="ai">
       <div class="field"><label><?= h(t('openai_key')) ?></label><input class="input" type="password" name="openai_key" autocomplete="off" placeholder="<?= h(mask_secret($b['openai_key_enc'] ?? null)) ?>">
         <span class="hint">Used for replies, embeddings, voice transcription, image reading and voice replies. <?= h(t('leave_blank')) ?></span></div>
+      <?php
+      $sel = function (string $kind, string $field, string $label, string $hint = '') use ($b) {
+          $curId = model_for($b, $kind); $known = false;
+          echo '<div class="field"><label>' . h($label) . '</label><select class="select" name="' . h($field) . '">';
+          foreach (model_catalog()[$kind] as $m) {
+              if ($m['id'] === $curId) $known = true;
+              $txt = $m['label'] . ($m['retire'] ? ' - retires ' . $m['retire'] : '') . ($m['note'] && !$m['retire'] ? ' - ' . $m['note'] : '');
+              echo '<option value="' . h($m['id']) . '"' . sel($curId, $m['id']) . '>' . h($txt) . '</option>';
+          }
+          if (!$known) echo '<option value="' . h($curId) . '" selected>' . h($curId) . ' (custom)</option>';
+          echo '</select><input class="input" name="' . h($field) . '_custom" placeholder="or type another model ID" style="margin-top:6px">';
+          if ($hint) echo '<span class="hint">' . h($hint) . '</span>';
+          echo '</div>';
+      };
+      $warn = model_warnings($b);
+      if ($warn): ?>
+        <div class="warn" style="margin-bottom:12px;padding:10px 12px;border-radius:10px;background:#fef3c7;color:#78350f;font-size:13px">
+          <?php foreach ($warn as $w): ?><div><b><?= h($w['label']) ?></b> uses <code><?= h($w['model']) ?></code>, which OpenAI retires on <?= h($w['date']) ?> (<?= $w['expired'] ? 'already past' : (int)$w['days'] . ' days left' ?>). Pick a newer model below.</div><?php endforeach; ?>
+        </div>
+      <?php endif; ?>
       <div class="form-grid">
-        <div class="field"><label><?= h(t('chat_model')) ?></label><input class="input" name="chat_model" value="<?= h($b['chat_model']) ?>"></div>
-        <div class="field"><label><?= h(t('embedding_model')) ?></label><input class="input" name="embedding_model" value="<?= h($b['embedding_model']) ?>"></div>
+        <?php $sel('chat', 'chat_model', t('chat_model'), 'Writes the replies. Try the same 10 chats on two models in AI control > Test chat.');
+              $sel('vision', 'vision_model', 'Image reading', 'Describes photos and floor plans the lead sends.');
+              $sel('stt', 'stt_model', 'Voice notes in', 'Turns the lead\'s voice notes into text.'); ?>
+        <div class="field"><label>Voice replies</label><select class="select" name="tts_choice">
+          <?php $curT = tts_provider($b) . '|' . ($b['tts_model'] ?: (tts_provider($b) === 'off' ? 'off' : model_for($b, 'tts'))); $hasG = (bool)gemini_key($b);
+          foreach (model_catalog()['tts'] as $m): $v = $m['provider'] . '|' . $m['id']; $dis = $m['provider'] === 'gemini' && !$hasG; ?>
+            <option value="<?= h($v) ?>"<?= sel($curT, $v) ?><?= $dis ? ' disabled' : '' ?>><?= h($m['label'] . ($m['retire'] ? ' - retires ' . $m['retire'] : '') . ($dis ? ' (add a Gemini key first)' : '')) ?></option>
+          <?php endforeach; ?></select>
+          <span class="hint">OpenAI ends its simple voice API on 2027-01-06. If voice fails, replies go out as text, nothing breaks.</span></div>
+        <div class="field"><label>Gemini API key (optional, for voice replies)</label><input class="input" type="password" name="gemini_key" autocomplete="off" placeholder="<?= h(mask_secret($b['gemini_key_enc'] ?? null)) ?>">
+          <span class="hint">Stays disabled until saved. Needs ffmpeg on the server to make WhatsApp voice notes. <?= h(t('leave_blank')) ?></span></div>
+        <?php $sel('embedding', 'embedding_model', t('embedding_model'), 'Used for knowledge search.'); ?>
         <div class="field"><label>Embedding dimensions</label><input class="input" name="embedding_dims" inputmode="numeric" value="<?= (int)$b['embedding_dims'] ?>">
-          <span class="hint">Changing it needs "Reindex everything" in Knowledge.</span></div>
+          <span class="hint">Changing the embedding model or this number needs "Reindex everything" in Knowledge.</span></div>
       </div>
+      <p class="muted" style="font-size:12px">Model names and prices were researched on 2026-12-01 and are marked "recheck". The app cannot know a model exists until you press Check my models.</p>
       <button class="btn btn-primary"><?= h(t('save_changes')) ?></button>
     </div>
   </form>
   <div class="card">
-    <div class="card-head"><h2><?= h(t('test_openai')) ?></h2></div>
+    <div class="card-head"><h2>Check my models</h2></div>
     <div class="card-body stack">
-      <p class="muted" style="font-size:13px">Sends one tiny request with the saved key and model.</p>
+      <p class="muted" style="font-size:13px">Sends one tiny request per model with the saved key and tells you which ones work.</p>
       <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="test_openai">
-        <button class="btn btn-block"><?= icon('zap', 15) ?> <?= h(t('test_openai')) ?></button></form>
+        <button class="btn btn-block"><?= icon('zap', 15) ?> Check my models</button></form>
       <div class="kv" style="font-size:12.5px"><dt>Key</dt><dd><?= h(mask_secret($b['openai_key_enc'] ?? null)) ?></dd>
-        <dt>Model</dt><dd><?= h($b['chat_model']) ?></dd><dt>Embeddings</dt><dd><?= h($b['embedding_model']) ?> · <?= (int)$b['embedding_dims'] ?>d</dd></div>
+        <dt>Model</dt><dd><?= h(model_for($b, 'chat')) ?></dd><dt>Embeddings</dt><dd><?= h(model_for($b, 'embedding')) ?> · <?= (int)$b['embedding_dims'] ?>d</dd></div>
     </div>
   </div>
 </div>

@@ -8,6 +8,7 @@ require_once __DIR__ . '/channels.php';
 require_once __DIR__ . '/memory.php';
 require_once __DIR__ . '/rag.php';
 require_once __DIR__ . '/aicontrol.php';
+require_once __DIR__ . '/models.php';
 
 /* =====================================================================
  * Prompt
@@ -294,6 +295,13 @@ function dedupe_bubbles(array $bubbles, array $history, int $max): array {
 /**
  * Runs the model with tools. Returns ['bubbles','intent','state','meta','ok'].
  */
+/** One chat call, retried once after a short pause on rate limits, server errors or network failures. */
+function openai_chat_post(string $key, array $body): array {
+    $r = http_json('POST', openai_base() . '/chat/completions', ['Authorization: Bearer ' . $key], $body, 60);
+    if ($r['code'] === 0 || $r['code'] === 429 || $r['code'] >= 500) { sleep(2); $r = http_json('POST', openai_base() . '/chat/completions', ['Authorization: Bearer ' . $key], $body, 60); }
+    return $r;
+}
+
 function run_agent(array $b, array $lead, array $conv, array $messages, ?string $extraSystem = null, array $opts = []): array {
     $key = brokerage_openai_key($b);
     if (!$key) { log_event((int)$b['id'], 'error', 'No OpenAI key saved for this brokerage.'); return ['ok' => false, 'bubbles' => [], 'intent' => null, 'state' => [], 'meta' => []]; }
@@ -307,15 +315,16 @@ function run_agent(array $b, array $lead, array $conv, array $messages, ?string 
     $lastUser = '';
     foreach (array_reverse($messages) as $mm) if (($mm['role'] ?? '') === 'user' && is_string($mm['content'] ?? null)) { $lastUser = (string)$mm['content']; break; }
     $log = function (array $row) use ($b, $convId, $source, $t0): void {
+        $b['chat_model'] = model_for($b, 'chat');
         q('INSERT INTO ai_runs (brokerage_id, conversation_id, model, intent, tools_used, bubbles, tokens_in, tokens_out, latency_ms, ok, source, detail) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
           [(int)$b['id'], $convId, mb_substr((string)$b['chat_model'], 0, 60), $row['intent'] ?? null, mb_substr((string)($row['tools'] ?? ''), 0, 190), (int)($row['bubbles'] ?? 0),
            (int)($row['tin'] ?? 0), (int)($row['tout'] ?? 0), (int)((microtime(true) - $t0) * 1000), (int)($row['ok'] ?? 1), $source,
            mb_substr(json_encode($row['detail'] ?? [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), 0, 60000)]);
     };
     for ($round = 0; $round < 5; $round++) {
-        $r = http_json('POST', openai_base() . '/chat/completions', ['Authorization: Bearer ' . $key],
-            ['model' => $b['chat_model'], 'temperature' => 0.7, 'presence_penalty' => 0.3, 'frequency_penalty' => 0.2, 'messages' => $msgs, 'tools' => agent_tools($b), 'max_tokens' => 700,
-             'response_format' => ['type' => 'json_object']], 60);
+        $r = openai_chat_post($key,
+            ['model' => model_for($b, 'chat'), 'temperature' => 0.7, 'presence_penalty' => 0.3, 'frequency_penalty' => 0.2, 'messages' => $msgs, 'tools' => agent_tools($b), 'max_tokens' => 700,
+             'response_format' => ['type' => 'json_object']]);
         if ($r['code'] !== 200 || !isset($r['json']['choices'][0]['message'])) {
             log_event((int)$b['id'], 'error', 'OpenAI chat failed: HTTP ' . $r['code'] . ' ' . mb_substr((string)($r['raw'] ?: $r['error']), 0, 200));
             $log(['ok' => 0, 'detail' => ['user' => mb_substr($lastUser, 0, 500), 'error' => 'HTTP ' . $r['code'], 'calls' => $state['calls']]]);

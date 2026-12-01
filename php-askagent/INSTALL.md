@@ -151,3 +151,9 @@ Follow-ups only run inside the hours you set in Persona, and only to leads who h
 - **Brokerages** page: add a brokerage and copy settings from another. The catalog import accepts one CSV with developer, project and unit per row (type `catalog`).
 - Replies now leave within seconds of the webhook (live send plus a short wait to combine quick messages). Keep the 1-minute cron as backup for retries and follow-ups.
 - Upgrade is the same one step: copy the files, open `admin/upgrade.php`, enter the key. Safe to run again.
+
+## What is new in 3.2
+- Settings > AI: model dropdowns for chat, images, voice in, voice replies and knowledge search, retiring models marked, "Check my models" button, Gemini voice (off until a Gemini key is saved).
+- Diagnostics: send queue, failures, retiring models, held approvals. AI runs: 7-day summary.
+- Read `PRODUCTION.md` for backups, spend limits and the rollout steps.
+- Upgrade: copy files, open `admin/upgrade.php`, key, Upgrade. Safe to run again.

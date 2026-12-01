@@ -5,6 +5,7 @@ declare(strict_types=1);
  * This is what makes the assistant feel continuous across sessions, channel switches and handoffs,
  * and it lives in MySQL so shared hosting needs no Redis.
  */
+require_once __DIR__ . '/models.php';
 require_once __DIR__ . '/inbox.php';
 
 function fact_set(int $bid, int $leadId, string $k, string $v, string $source = 'ai', int $confidence = 80): void {
@@ -69,7 +70,7 @@ function memory_refresh(array $b, array $lead, array $conv, bool $force = false)
         . "Facts must be only what the lead actually said (budget, area, unit type, purpose, timeline, family size, employer, objections, preferred contact time). Never invent.\n\n"
         . 'Known facts: ' . json_encode($facts, JSON_UNESCAPED_UNICODE) . "\n\n" . implode("\n", $lines);
     $r = http_json('POST', openai_base() . '/chat/completions', ['Authorization: Bearer ' . $key],
-        ['model' => (string)($b['chat_model'] ?: 'gpt-4o-mini'), 'temperature' => 0.2, 'max_tokens' => 400,
+        ['model' => model_for($b, 'chat'), 'temperature' => 0.2, 'max_tokens' => 400,
          'messages' => [['role' => 'system', 'content' => 'You compress sales conversations into structured memory. Output JSON only.'],
                         ['role' => 'user', 'content' => $prompt]]], 45);
     if ($r['code'] !== 200) return;

@@ -85,6 +85,10 @@ $tabs = ['actions' => 'What it may do', 'test' => 'Test chat', 'runs' => 'AI run
 
 <?php elseif ($tab === 'runs'): ?>
 <?php $runs = rows('SELECT * FROM ai_runs WHERE brokerage_id=? ORDER BY id DESC LIMIT 60', [$bid]); ?>
+<?php $sm = row("SELECT COUNT(*) n, SUM(ok=0) bad, ROUND(AVG(latency_ms)) lat, SUM(tokens_in) ti, SUM(tokens_out) toc FROM ai_runs WHERE brokerage_id=? AND source='live' AND created_at > DATE_SUB(NOW(), INTERVAL 7 DAY)", [$bid]); ?>
+<div class="card" style="margin-bottom:12px"><div class="card-body" style="font-size:13.5px">
+  Last 7 days, live chats: <b><?= (int)$sm['n'] ?></b> answers, <b><?= (int)$sm['bad'] ?></b> failed, average <b><?= (int)$sm['lat'] ?> ms</b>, <b><?= number_format((int)$sm['ti']) ?></b> tokens in / <b><?= number_format((int)$sm['toc']) ?></b> out. Multiply tokens by your model's price to see the real cost.
+</div></div>
 <div class="card">
   <div class="card-head"><h2>Latest AI runs</h2></div>
   <div class="card-body">

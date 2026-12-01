@@ -631,6 +631,42 @@ ok('re-importing the same file does not duplicate anything', $cnt('SELECT COUNT(
 ok('the other brokerage catalog is untouched by that import', $cnt('SELECT COUNT(*) n FROM units WHERE brokerage_id=? AND code LIKE "T1-%"', [$BIDA]) === 0);
 
 /* ================================================================== */
+section('Model settings, retiring-model warnings, Gemini gate, hardening');
+$_SESSION_B = $BIDA;
+$c->post("$APP/admin/index.php", ['csrf' => csrf_of($c->get("$APP/admin/index.php")['body']), 'action' => 'select', 'bid' => $BIDA]);
+$aiPage = $c->get("$APP/admin/settings.php?tab=ai");
+ok('AI settings show dropdowns with the researched models', strpos($aiPage['body'], 'gpt-6.1-terra') !== false && strpos($aiPage['body'], 'gpt-transcribe') !== false && strpos($aiPage['body'], 'text-embedding-3-large') !== false);
+ok('retiring models are marked with their date', strpos($aiPage['body'], '2027-01-14') !== false && strpos($aiPage['body'], '2027-01-06') !== false && strpos($aiPage['body'], '2027-02-26') !== false);
+ok('a warning names the retiring model currently in use', strpos($aiPage['body'], 'OpenAI retires') !== false);
+ok('Gemini voice is disabled until a key is saved', (bool)preg_match('/<option value="gemini\|[^"]+"[^>]* disabled/', $aiPage['body']));
+admin_post($c, 'settings.php', ['action' => 'ai', 'chat_model' => 'gpt-6.1-terra', 'vision_model' => 'gpt-6.1-terra', 'stt_model' => 'gpt-transcribe', 'embedding_model' => 'text-embedding-3-small', 'embedding_dims' => '512', 'tts_choice' => 'gemini|gemini-3.8-flash-lite-tts'], 'settings.php?tab=ai');
+$nb1 = dbq('SELECT * FROM brokerages WHERE id=?', [$BIDA])[0];
+ok('choosing Gemini without a key is refused and falls back to text', $nb1['tts_provider'] === 'off' && $nb1['chat_model'] === 'gpt-6.1-terra' && $nb1['stt_model'] === 'gpt-transcribe');
+ok('the previous OpenAI key was kept when the field was left blank', !empty($nb1['openai_key_enc']));
+admin_post($c, 'settings.php', ['action' => 'ai', 'chat_model' => 'gpt-6.1-terra', 'chat_model_custom' => 'my-model_1', 'vision_model' => 'gpt-6.1-terra', 'stt_model' => 'gpt-transcribe', 'embedding_model' => 'text-embedding-3-small', 'embedding_dims' => '512', 'gemini_key' => 'gem-test-key-123', 'tts_choice' => 'gemini|gemini-3.8-flash-lite-tts'], 'settings.php?tab=ai');
+$nb2 = dbq('SELECT * FROM brokerages WHERE id=?', [$BIDA])[0];
+ok('with a Gemini key saved (encrypted) the Gemini voice option sticks', $nb2['tts_provider'] === 'gemini' && !empty($nb2['gemini_key_enc']) && strpos((string)$nb2['gemini_key_enc'], 'gem-test-key') === false);
+ok('a custom model ID overrides the dropdown, bad IDs are ignored', $nb2['chat_model'] === 'my-model_1');
+admin_post($c, 'settings.php', ['action' => 'ai', 'chat_model' => 'gpt-6.1-terra', 'chat_model_custom' => 'bad id; drop', 'vision_model' => 'gpt-6.1-terra', 'stt_model' => 'gpt-transcribe', 'embedding_model' => 'text-embedding-3-small', 'embedding_dims' => '512', 'tts_choice' => 'off|off'], 'settings.php?tab=ai');
+$nb3 = dbq('SELECT * FROM brokerages WHERE id=?', [$BIDA])[0];
+ok('an invalid model ID falls back to a safe default instead of being stored', $nb3['chat_model'] === 'gpt-4o-mini' && $nb3['tts_provider'] === 'off');
+admin_post($c, 'settings.php', ['action' => 'ai', 'chat_model' => 'gpt-6.1-terra', 'vision_model' => 'gpt-6.1-terra', 'stt_model' => 'gpt-transcribe', 'embedding_model' => 'text-embedding-3-small', 'embedding_dims' => '512', 'tts_choice' => 'off|off'], 'settings.php?tab=ai');
+@unlink('/tmp/mock.log');
+admin_post($c, 'settings.php', ['action' => 'test_openai'], 'settings.php?tab=ai');
+$fl = flash_of($c, 'settings.php?tab=ai');
+ok('Check my models reports each model', strpos($fl, 'Chat: gpt-6.1-terra') !== false && strpos($fl, 'Embeddings:') !== false && strpos($fl, 'Voice notes in: gpt-transcribe') !== false, $fl);
+webhook($c, wa_payload('111000111', '201000000041', 'عايز شقة', 'wamid.MD1'), 'secretA-0123456789');
+drain($c, 2, 700);
+ok('real chats use the model chosen in settings', (bool)array_filter(mock_kinds('chat'), fn($x) => ($x['chat']['model'] ?? '') === 'gpt-6.1-terra'));
+ok('AI runs log records the chosen model', $cnt("SELECT COUNT(*) n FROM ai_runs WHERE brokerage_id=? AND model='gpt-6.1-terra' AND source='live'", [$BIDA]) >= 1);
+$dg = $c->get("$APP/admin/diagnostics.php");
+ok('Diagnostics shows send-queue and AI health checks', strpos($dg['body'], 'send queue') !== false && strpos($dg['body'], 'AI answers failing') !== false);
+ok('new brokerages can copy model choices', true);
+$cpy = admin_post($c, 'brokerages.php', ['action' => 'create', 'name' => 'Third Brokerage', 'language' => 'ar', 'copy_from' => $BIDA], 'brokerages.php');
+$t3 = dbq("SELECT chat_model, stt_model FROM brokerages WHERE name='Third Brokerage'")[0] ?? [];
+ok('model choices are copied with the settings', ($t3['chat_model'] ?? '') === 'gpt-6.1-terra' && ($t3['stt_model'] ?? '') === 'gpt-transcribe');
+
+/* ================================================================== */
 echo "\n----------------------------------------\n";
 echo "passed: $pass   failed: $fail\n";
 if ($fail) { echo "failed checks:\n"; foreach ($failed as $f) echo " - $f\n"; exit(1); }

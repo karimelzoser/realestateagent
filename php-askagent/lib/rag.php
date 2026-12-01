@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/models.php';
 require_once __DIR__ . '/bootstrap.php';
 
 /* =====================================================================
@@ -250,7 +251,7 @@ function embed_texts(array $b, array $texts): ?array {
     if (!$key || !$texts) return null;
     $out = [];
     foreach (array_chunk(array_values($texts), 64) as $batch) {
-        $body = ['model' => $b['embedding_model'], 'input' => array_map(fn($t) => mb_substr($t, 0, 6000), $batch)];
+        $body = ['model' => model_for($b, 'embedding'), 'input' => array_map(fn($t) => mb_substr($t, 0, 6000), $batch)];
         if (strpos((string)$b['embedding_model'], 'text-embedding-3') === 0 && (int)$b['embedding_dims'] > 0) $body['dimensions'] = (int)$b['embedding_dims'];
         $r = http_json('POST', openai_base() . '/embeddings', ['Authorization: Bearer ' . $key], $body, 60);
         if ($r['code'] !== 200 || !isset($r['json']['data'])) { log_event((int)$b['id'], 'error', 'Embeddings failed: HTTP ' . $r['code'] . ' ' . mb_substr($r['raw'], 0, 160)); return null; }
