@@ -103,7 +103,9 @@ if ($ran) {
                     'brand_color' => "VARCHAR(9) NOT NULL DEFAULT '#0f766e'",
                     'logo_url' => 'VARCHAR(300) NULL',
                     'dispatch_url' => 'VARCHAR(300) NULL',
+                    'action_modes' => 'TEXT NULL',
                 ],
+                'ai_runs' => ['source' => "VARCHAR(10) NOT NULL DEFAULT 'live'", 'detail' => 'MEDIUMTEXT NULL'],
                 'admins' => [
                     'display_name' => 'VARCHAR(100) NULL', 'email' => 'VARCHAR(190) NULL',
                     'role' => "ENUM('owner','manager','agent') NOT NULL DEFAULT 'owner'",

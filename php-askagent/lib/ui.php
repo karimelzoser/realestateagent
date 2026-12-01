@@ -163,6 +163,8 @@ function ui_head(string $title, array $opts = []): void {
         ['catalog.php', 'catalog', 'catalog'],
         ['kb.php', 'knowledge', 'book'],
         ['templates.php', 'templates', 'template'],
+        ['ai.php', 'ai_control', 'activity'],
+        ['brokerages.php', 'brokerages', 'building'],
         ['settings.php', 'settings', 'settings'],
         ['diagnostics.php', 'diagnostics', 'shield'],
     ];

@@ -10,4 +10,5 @@ return [
     'openai_base_url' => 'http://127.0.0.1:8082/openai',
     'graph_base_url' => 'http://127.0.0.1:8082/graph',
     'max_inbound_per_lead_day' => 500,
+    'debounce_seconds' => 0, 'live_drain_seconds' => 0,
 ];

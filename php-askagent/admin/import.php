@@ -8,6 +8,7 @@ $b = need_brokerage();
 $bid = (int)$b['id'];
 
 $specs = [
+    'catalog'    => ['cols' => ['developer', 'project', 'area', 'delivery_date', 'code', 'type', 'bedrooms', 'size_sqm', 'price_egp', 'price_date', 'status'], 'req' => ['developer', 'project', 'code', 'price_egp', 'price_date'], 'sample' => ["Mountain View,iCity Central,New Cairo,2030,A-101,apartment,2,120,6500000," . date('Y-m-d') . ",available"]],
     'developers' => ['cols' => ['name', 'notes'], 'req' => ['name'], 'sample' => ["Palm Hills,Premium developer", "Emaar Misr,"]],
     'projects'   => ['cols' => ['developer', 'name', 'area', 'delivery_date', 'description'], 'req' => ['name'], 'sample' => ["Palm Hills,Badya,6 October,2029,Mixed-use compound"]],
     'units'      => ['cols' => ['project', 'code', 'type', 'bedrooms', 'size_sqm', 'price_egp', 'price_date', 'status'], 'req' => ['project', 'code', 'price_egp', 'price_date'], 'sample' => ["Badya,A-101,apartment,2,120,6500000," . date('Y-m-d') . ",available"]],
@@ -54,17 +55,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (count($errors) > 100) break;
                 $n = count($errors);
                 $project = null;
-                if (in_array('project', $spec['cols'], true) && ($d['project'] ?? '') !== '') {
+                if ($type !== 'catalog' && in_array('project', $spec['cols'], true) && ($d['project'] ?? '') !== '') {
                     $project = lookup_project($bid, $d['project']);
                     if (!$project) $errors[] = "Line $line: project '" . $d['project'] . "' not found. Import projects first.";
                 }
-                if ($type === 'units') {
+                if ($type === 'units' || $type === 'catalog') {
                     if (!ctype_digit($d['price_egp'] ?? '')) $errors[] = "Line $line: price_egp must be a whole number (no commas).";
                     if (!valid_date($d['price_date'] ?? '')) $errors[] = "Line $line: price_date must be YYYY-MM-DD.";
                     if (($d['status'] ?? '') !== '' && !in_array($d['status'], ['available', 'reserved', 'sold'], true)) $errors[] = "Line $line: status must be available, reserved or sold.";
                 }
                 if ($type === 'plans' && !valid_date($d['price_date'] ?? '')) $errors[] = "Line $line: price_date must be YYYY-MM-DD.";
                 if (count($errors) > $n) continue;
+                if ($type === 'catalog') {
+                    q('INSERT INTO developers (brokerage_id, name) VALUES (?,?) ON DUPLICATE KEY UPDATE name=name', [$bid, $d['developer']]);
+                    $devId = (int)val('SELECT id FROM developers WHERE brokerage_id=? AND name=?', [$bid, $d['developer']]);
+                    q('INSERT INTO projects (brokerage_id, developer_id, name, area, delivery_date) VALUES (?,?,?,?,?)
+                       ON DUPLICATE KEY UPDATE developer_id=VALUES(developer_id), area=COALESCE(VALUES(area), area), delivery_date=COALESCE(VALUES(delivery_date), delivery_date)',
+                      [$bid, $devId, $d['project'], ($d['area'] ?? '') ?: null, ($d['delivery_date'] ?? '') ?: null]);
+                    $project = lookup_project($bid, $d['project']);
+                    $type = 'units';
+                    $isCat = true;
+                }
                 if ($type === 'developers') {
                     q('INSERT INTO developers (brokerage_id, name, notes) VALUES (?,?,?) ON DUPLICATE KEY UPDATE notes=VALUES(notes)', [$bid, $d['name'], ($d['notes'] ?? '') ?: null]);
                 } elseif ($type === 'projects') {
@@ -87,6 +98,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                       [$bid, $project, $d['name'], ($d['down_payment_pct'] ?? '') !== '' ? (float)$d['down_payment_pct'] : null, ($d['years'] ?? '') !== '' ? (int)$d['years'] : null,
                        ($d['installment_freq'] ?? '') ?: null, ($d['notes'] ?? '') ?: null, $d['price_date']]);
                 }
+                if (!empty($isCat)) { $type = 'catalog'; $isCat = false; }
                 $ok++;
             }
             if ($errors) db()->rollBack(); else db()->commit();
@@ -121,7 +133,7 @@ ui_head(t('import_csv'), ['subtitle' => $b['name'], 'actions' => '<a class="btn 
         </div>
         <button class="btn btn-primary btn-block"><?= h(t('import_csv')) ?></button>
       </form>
-      <p class="hint muted" style="margin-top:12px">Order matters: developers → projects → units → plans. All-or-nothing: one bad line cancels the whole file. Re-importing a unit code or project name updates it.</p>
+      <p class="hint muted" style="margin-top:12px">One-file option: choose <b>catalog</b> and upload one CSV with developer, project and unit on every row: developers and projects are created for you. Or order matters: developers → projects → units → plans. All-or-nothing: one bad line cancels the whole file. Re-importing a unit code or project name updates it.</p>
     </div>
   </div>
   <div class="card">

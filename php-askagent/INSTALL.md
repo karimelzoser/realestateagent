@@ -144,3 +144,10 @@ Follow-ups only run inside the hours you set in Persona, and only to leads who h
 | Nothing is sent | The scheduler is not running. Check **Diagnostics** and run the cron URL by hand. |
 | "Window closed" in the inbox | More than 24 hours passed since the lead's last message: use an approved template. |
 | The assistant answers in the wrong language | Set the default language in General and the dialect in Persona. |
+
+
+## What is new in 3.1
+- **AI control** page: Test chat (nothing sent), AI runs log, per-action On / Ask first / Off, Approvals. Read `HOW_IT_WORKS.md`.
+- **Brokerages** page: add a brokerage and copy settings from another. The catalog import accepts one CSV with developer, project and unit per row (type `catalog`).
+- Replies now leave within seconds of the webhook (live send plus a short wait to combine quick messages). Keep the 1-minute cron as backup for retries and follow-ups.
+- Upgrade is the same one step: copy the files, open `admin/upgrade.php`, enter the key. Safe to run again.

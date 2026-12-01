@@ -129,6 +129,39 @@ try {
         jout(['ok' => true]);
     }
 
+    if ($action === 'ai_test') {
+        require_once __DIR__ . '/../lib/aicontrol.php';
+        $hist = [];
+        foreach ((array)($in['history'] ?? []) as $h) {
+            $role = ($h['role'] ?? '') === 'assistant' ? 'assistant' : 'user';
+            $c = mb_substr(trim((string)($h['content'] ?? '')), 0, 2000);
+            if ($c !== '') $hist[] = ['role' => $role, 'content' => $c];
+        }
+        $hist = array_slice($hist, -18);
+        $text = mb_substr(trim((string)($in['text'] ?? '')), 0, 2000);
+        if ($text === '') jout(['ok' => false, 'error' => 'Write a message first.'], 400);
+        $hist[] = ['role' => 'user', 'content' => $text];
+        $tb = $b;
+        $mdl = trim((string)($in['model'] ?? ''));
+        if ($mdl !== '' && preg_match('/^[A-Za-z0-9._:-]{2,60}$/', $mdl)) $tb['chat_model'] = $mdl;
+        $lead = ['id' => 0, 'brokerage_id' => $bid, 'name' => mb_substr(trim((string)($in['name'] ?? '')), 0, 80) ?: null, 'phone' => '201000000000', 'purpose' => null, 'areas' => null,
+                 'unit_type' => null, 'budget_min' => null, 'budget_max' => null, 'payment_mode' => null, 'down_payment' => null, 'timeline' => null,
+                 'stage_key' => 'new', 'status' => 'new', 'opted_out' => 0, 'human_active' => 0];
+        $nAgent = 0; foreach ($hist as $h) if ($h['role'] === 'assistant') $nAgent++;
+        $conv = ['id' => 0, 'lead_id' => 0, 'channel' => 'whatsapp', 'mode' => 'ai', '_agent_msgs' => $nAgent];
+        $res = run_agent($tb, $lead, $conv, $hist, null, ['dry' => true]);
+        if (!$res['ok']) jout(['ok' => false, 'error' => brokerage_openai_key($tb) ? 'The model call failed. See the Runs tab and Diagnostics.' : 'No OpenAI key is saved for this brokerage (Settings, AI).'], 200);
+        $bubbles = dedupe_bubbles($res['bubbles'], array_map(fn($h) => ['direction' => $h['role'] === 'assistant' ? 'out' : 'in', 'body' => $h['content']], $hist), max(1, min(5, (int)$b['max_bubbles'])));
+        $delays = []; $t = 0;
+        foreach ($bubbles as $i => $bt) { $t += $i === 0 ? 0 : pacing_delay($b, $bt, $i); $delays[] = $t; }
+        $calls = [];
+        foreach (($res['state']['calls'] ?? []) as $c) $calls[] = ['tool' => $c['tool'], 'args' => $c['args'], 'result' => $c['result'], 'mode' => tool_mode($b, $c['tool'])];
+        jout(['ok' => true, 'bubbles' => $bubbles, 'delays' => $delays, 'intent' => $res['intent'], 'calls' => $calls, 'would' => $res['state']['would'] ?? [],
+              'facts' => $res['facts'] ?? [], 'stage' => $res['stage'] ?? '', 'handoff' => $res['state']['handoff'] ?? $res['handoff'] ?? null, 'opt_out' => !empty($res['state']['opt_out']),
+              'sends' => $res['state']['sends'] ?? [], 'model' => $tb['chat_model'], 'tokens_in' => $res['meta']['tokens_in'] ?? 0, 'tokens_out' => $res['meta']['tokens_out'] ?? 0,
+              'latency_ms' => $res['meta']['latency_ms'] ?? 0, 'reply_mode' => tool_mode($b, '_replies')]);
+    }
+
     if ($action === 'markread') {
         conv_mark_read($bid, (int)($in['conv'] ?? 0));
         jout(['ok' => true]);

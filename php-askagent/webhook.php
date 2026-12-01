@@ -226,6 +226,9 @@ foreach ($items as $item) {
     }
 }
 
+$liveDrain = (int)cfg('live_drain_seconds', 25);
+if ($liveDrain > 0 && $items) { try { drain_until($liveDrain); } catch (Throwable $e) { log_event(null, 'error', 'Live send failed: ' . $e->getMessage()); } }
+
 if ($skipTypes) log_event(null, 'warn', 'Unsupported WhatsApp message type(s) received: ' . implode(', ', array_keys($skipTypes)));
 
 /* ------------------------------------------------------------------ helpers */

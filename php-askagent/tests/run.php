@@ -544,6 +544,93 @@ ok('prompt carries the persona and the live-agent rules', (bool)array_filter(moc
 ok('the model is asked for a JSON envelope', (bool)array_filter(mock_kinds('chat'), fn($c) => ($c['chat']['json_mode'] ?? '') === 'json_object'));
 
 /* ================================================================== */
+section('AI control: test chat, switches, approvals, runs log, brokerage setup, one-file catalog');
+$cnt = fn(string $sql, array $a = []) => (int)(dbq($sql, $a)[0]['n'] ?? 0);
+$boot = $c->get("$APP/admin/ai.php?tab=test");
+$tok = csrf_of($boot['body']);
+if ($tok === '') { preg_match('/"csrf":"([0-9a-f]+)"/', $boot['body'], $mm); $tok = $mm[1] ?? ''; }
+ok('AI control page opens with its four tabs', $boot['code'] === 200 && strpos($boot['body'], 'Test chat') !== false && strpos($boot['body'], 'Approvals') !== false);
+$leadsBefore = $cnt('SELECT COUNT(*) n FROM leads WHERE brokerage_id=?', [$BIDA]);
+$viewBefore = $cnt('SELECT COUNT(*) n FROM viewings WHERE brokerage_id=?', [$BIDA]);
+$outBefore = $cnt("SELECT COUNT(*) n FROM outbox WHERE brokerage_id=?", [$BIDA]);
+$r = $c->postJson("$APP/admin/api.php?action=ai_test", ['csrf' => $tok, 'text' => 'عايز شقة', 'history' => []]);
+ok('test chat runs the real agent and shows the tools it used', ($r['json']['ok'] ?? false) && in_array('search_inventory', array_column($r['json']['calls'] ?? [], 'tool'), true), $r['body']);
+ok('test chat returns bubbles with pacing delays', count($r['json']['bubbles'] ?? []) >= 1 && count($r['json']['delays'] ?? []) === count($r['json']['bubbles'] ?? []));
+$r2 = $c->postJson("$APP/admin/api.php?action=ai_test", ['csrf' => $tok, 'text' => 'book a visit friday', 'history' => []]);
+ok('test chat shows a viewing it would book', (bool)array_filter($r2['json']['would'] ?? [], fn($w) => strpos((string)$w[0], 'book_viewing') === 0), $r2['body']);
+ok('test chat wrote nothing: no lead, viewing or outbox row', $cnt('SELECT COUNT(*) n FROM leads WHERE brokerage_id=?', [$BIDA]) === $leadsBefore
+   && $cnt('SELECT COUNT(*) n FROM viewings WHERE brokerage_id=?', [$BIDA]) === $viewBefore && $cnt('SELECT COUNT(*) n FROM outbox WHERE brokerage_id=?', [$BIDA]) === $outBefore);
+$bad = $c->postJson("$APP/admin/api.php?action=ai_test", ['csrf' => 'nope', 'text' => 'hi']);
+ok('test chat refuses a wrong CSRF token', $bad['code'] === 400);
+ok('test runs are logged and marked as test', $cnt("SELECT COUNT(*) n FROM ai_runs WHERE brokerage_id=? AND source='test' AND detail LIKE '%search_inventory%'", [$BIDA]) >= 1);
+
+$setModes = function (array $over) use ($c, $APP) {
+    $d = ['action' => 'save_modes'];
+    foreach (['save_lead_facts' => 'on', 'set_stage' => 'on', 'send_location' => 'on', 'send_brochure' => 'on', 'book_viewing' => 'on', '_replies' => 'on'] as $k => $v) $d['mode_' . $k] = $over[$k] ?? $v;
+    return admin_post($c, 'ai.php', $d);
+};
+// book_viewing OFF
+$setModes(['book_viewing' => 'off']);
+webhook($c, wa_payload('111000111', '201000000031', 'book a visit', 'wamid.AC1'), 'secretA-0123456789');
+drain($c, 3, 700);
+ok('book_viewing switched off: no viewing is created', $cnt('SELECT COUNT(*) n FROM viewings WHERE brokerage_id=?', [$BIDA]) === $viewBefore);
+// book_viewing ASK
+$setModes(['book_viewing' => 'ask']);
+webhook($c, wa_payload('111000111', '201000000032', 'book a visit', 'wamid.AC2'), 'secretA-0123456789');
+drain($c, 3, 700);
+$pa = dbq("SELECT * FROM pending_actions WHERE brokerage_id=? AND kind='book_viewing' AND status='pending' ORDER BY id DESC LIMIT 1", [$BIDA]);
+ok('book_viewing ask-first: held in approvals, no viewing yet', count($pa) === 1 && $cnt('SELECT COUNT(*) n FROM viewings WHERE brokerage_id=?', [$BIDA]) === $viewBefore);
+$ap = $c->get("$APP/admin/ai.php?tab=approvals");
+ok('approvals tab lists the held viewing', strpos($ap['body'], 'Viewing request') !== false);
+admin_post($c, 'ai.php', ['action' => 'approve', 'id' => $pa[0]['id']], 'ai.php?tab=approvals');
+ok('approving creates the viewing as "requested"', $cnt("SELECT COUNT(*) n FROM viewings WHERE brokerage_id=? AND status='requested'", [$BIDA]) === $viewBefore + 1
+   && $cnt("SELECT COUNT(*) n FROM pending_actions WHERE id=? AND status='approved'", [$pa[0]['id']]) === 1);
+admin_post($c, 'ai.php', ['action' => 'approve', 'id' => $pa[0]['id']], 'ai.php?tab=approvals');
+ok('approving twice does not create a second viewing', $cnt("SELECT COUNT(*) n FROM viewings WHERE brokerage_id=?", [$BIDA]) === $viewBefore + 1);
+// replies ASK
+$setModes(['_replies' => 'ask']);
+$o1 = $cnt("SELECT COUNT(*) n FROM outbox WHERE brokerage_id=?", [$BIDA]);
+webhook($c, wa_payload('111000111', '201000000033', 'عايز شقة', 'wamid.AC3'), 'secretA-0123456789');
+drain($c, 3, 700);
+$rp = dbq("SELECT * FROM pending_actions WHERE brokerage_id=? AND kind='reply' AND status='pending' ORDER BY id DESC LIMIT 1", [$BIDA]);
+ok('reply ask-first: the answer is held and nothing is sent', count($rp) === 1 && $cnt("SELECT COUNT(*) n FROM outbox WHERE brokerage_id=?", [$BIDA]) === $o1);
+admin_post($c, 'ai.php', ['action' => 'reject', 'id' => $rp[0]['id']], 'ai.php?tab=approvals');
+ok('rejecting a held reply sends nothing', $cnt("SELECT COUNT(*) n FROM pending_actions WHERE id=? AND status='rejected'", [$rp[0]['id']]) === 1 && $cnt("SELECT COUNT(*) n FROM outbox WHERE brokerage_id=?", [$BIDA]) === $o1);
+webhook($c, wa_payload('111000111', '201000000034', 'عايز شقة', 'wamid.AC4'), 'secretA-0123456789');
+drain($c, 3, 700);
+$rp2 = dbq("SELECT * FROM pending_actions WHERE brokerage_id=? AND kind='reply' AND status='pending' ORDER BY id DESC LIMIT 1", [$BIDA]);
+admin_post($c, 'ai.php', ['action' => 'approve', 'id' => $rp2[0]['id']], 'ai.php?tab=approvals');
+drain($c, 3, 700);
+ok('approving a held reply sends it', $cnt("SELECT COUNT(*) n FROM outbox WHERE brokerage_id=? AND state='sent'", [$BIDA]) > 0 && $cnt("SELECT COUNT(*) n FROM outbox WHERE brokerage_id=?", [$BIDA]) > $o1);
+$setModes([]);
+$toolsSent = array_map(fn($x) => $x['chat']['tools'] ?? 0, mock_kinds('chat'));
+ok('a switched-off tool is removed from what the model is offered', min($toolsSent) < max($toolsSent));
+$runs = $c->get("$APP/admin/ai.php?tab=runs");
+ok('AI runs tab shows live runs with tools and timing', $runs['code'] === 200 && strpos($runs['body'], 'search_inventory') !== false && strpos($runs['body'], 'ms') !== false);
+ok('live runs store the details', $cnt("SELECT COUNT(*) n FROM ai_runs WHERE brokerage_id=? AND source='live' AND detail LIKE '%\"user\"%'", [$BIDA]) >= 1);
+
+// add a brokerage and copy settings
+dbq("UPDATE brokerages SET tone='professional', max_bubbles=2, extra_instructions='COPY-ME' WHERE id=?", [$BIDA]);
+$cr = admin_post($c, 'brokerages.php', ['action' => 'create', 'name' => 'Second Brokerage', 'agent_name' => 'Nour', 'language' => 'ar', 'copy_from' => $BIDA, 'copy_key' => '1', 'copy_stages' => '1'], 'brokerages.php');
+$nb = dbq("SELECT * FROM brokerages WHERE name='Second Brokerage'");
+ok('new brokerage is created from the admin without touching code or SQL', count($nb) === 1);
+ok('settings are copied from the chosen brokerage', ($nb[0]['tone'] ?? '') === 'professional' && (int)($nb[0]['max_bubbles'] ?? 0) === 2 && ($nb[0]['extra_instructions'] ?? '') === 'COPY-ME' && ($nb[0]['agent_name'] ?? '') === 'Nour');
+ok('the OpenAI key was reused only because it was ticked', ($nb[0]['openai_key_enc'] ?? null) === dbq('SELECT openai_key_enc k FROM brokerages WHERE id=?', [$BIDA])[0]['k']);
+ok('no leads, units or documents were copied', $cnt('SELECT COUNT(*) n FROM leads WHERE brokerage_id=?', [$nb[0]['id']]) === 0 && $cnt('SELECT COUNT(*) n FROM units WHERE brokerage_id=?', [$nb[0]['id']]) === 0 && $cnt('SELECT COUNT(*) n FROM kb_docs WHERE brokerage_id=?', [$nb[0]['id']]) === 0);
+ok('the new brokerage has its pipeline stages', $cnt('SELECT COUNT(*) n FROM pipeline_stages WHERE brokerage_id=?', [$nb[0]['id']]) > 0);
+$bl = $c->get("$APP/admin/brokerages.php");
+ok('brokerages page lists both with setup status', strpos($bl['body'], 'Second Brokerage') !== false);
+// one-file catalog import into the new brokerage (session is now on it)
+$csv = tempnam('/tmp', 'cat') . '.csv';
+file_put_contents($csv, "developer,project,area,delivery_date,code,type,bedrooms,size_sqm,price_egp,price_date,status\nDev One,Tower One,New Cairo,2030,T1-A,apartment,2,110,5000000," . date('Y-m-d') . ",available\nDev One,Tower One,New Cairo,2030,T1-B,apartment,3,150,7000000," . date('Y-m-d') . ",available\nDev Two,Park Two,Sheikh Zayed,,P2-A,villa,4,300,15000000," . date('Y-m-d') . ",\n");
+$ur = upload($c, 'import.php', ['type' => 'catalog'], ['file' => $csv]);
+$nid = (int)$nb[0]['id'];
+ok('one CSV creates developers, projects and units together', $cnt('SELECT COUNT(*) n FROM developers WHERE brokerage_id=?', [$nid]) === 2 && $cnt('SELECT COUNT(*) n FROM projects WHERE brokerage_id=?', [$nid]) === 2 && $cnt('SELECT COUNT(*) n FROM units WHERE brokerage_id=?', [$nid]) === 3);
+upload($c, 'import.php', ['type' => 'catalog'], ['file' => $csv]);
+ok('re-importing the same file does not duplicate anything', $cnt('SELECT COUNT(*) n FROM units WHERE brokerage_id=?', [$nid]) === 3 && $cnt('SELECT COUNT(*) n FROM projects WHERE brokerage_id=?', [$nid]) === 2);
+ok('the other brokerage catalog is untouched by that import', $cnt('SELECT COUNT(*) n FROM units WHERE brokerage_id=? AND code LIKE "T1-%"', [$BIDA]) === 0);
+
+/* ================================================================== */
 echo "\n----------------------------------------\n";
 echo "passed: $pass   failed: $fail\n";
 if ($fail) { echo "failed checks:\n"; foreach ($failed as $f) echo " - $f\n"; exit(1); }

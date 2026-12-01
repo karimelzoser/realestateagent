@@ -1,0 +1,38 @@
+# How the assistant works, start to finish
+
+## One message, step by step
+1. The lead writes on WhatsApp. Meta calls `webhook.php`. The app checks the signature, answers Meta in a blink, then keeps working.
+2. The app finds or creates the lead and the chat. It saves the message. Voice notes are turned into text, images are described.
+3. Safety checks: lead asked to stop? Daily message cap? Chat taken over by a human? If yes, the assistant stays quiet.
+4. It marks the message read, adds a small reaction, shows "typing".
+5. It waits about 4 seconds. If the lead sends 2 or 3 short messages in a row, it answers once, to the last one.
+6. It builds the assistant's instructions: persona, Egyptian dialect, human texting rules, today's date, what it already knows about this lead (saved facts and a short memory summary), and the last 18 messages.
+7. The model answers. If it needs facts it calls tools. It never invents prices:
+   - search units and prices (your catalog, with the date)
+   - payment plans
+   - knowledge search (your documents, prices removed)
+   - save what the lead said, move the pipeline stage
+   - send location or brochure link
+   - record a viewing request
+   - hand over to a human, or stop messaging if the lead asks
+8. The server checks every tool call against your switches (AI control, "What it may do"). Off means the tool does not exist for the model. Ask first means it waits in Approvals for you.
+9. The answer comes back as 1 to 3 short bubbles. Repeated lines are removed. Each bubble is sent after a human pause (2 to 8 seconds by length). Replies leave right after the webhook, within seconds, with no need to wait for cron.
+10. Every run is logged: tools used, time, tokens, what the lead said, what it answered. See AI control, "AI runs".
+11. Every 6 messages it rewrites a short memory of the lead so it never re-asks the same questions.
+12. Quiet leads get a follow-up after 20 and 72 hours (inside the WhatsApp 24h window as text, outside it only as an approved template). Cron runs these and retries failed sends. Keep the 1-minute cron on.
+
+## What you control (AI control page)
+- **What it may do**: per action On, Ask first or Off. Safety actions stay on.
+- **Reply approval**: set "Every reply" to Ask first to approve each answer before it is sent.
+- **Test chat**: talk to the real assistant as a pretend lead. Nothing is sent and nothing is saved. You see the tools it used and what it would have done.
+- **AI runs**: every answer with its tools and timing.
+- **Approvals**: held replies, links and viewings. Approve sends or saves them. Reject drops them.
+- **Model**: Settings, AI. Try `gpt-4o` for a more natural voice, or test it first in the Test chat with the model box.
+
+## Honest limits
+- Price accuracy comes from your catalog. Keep it fresh, prices older than 48 hours are flagged.
+- The assistant says it is an AI if asked. It does not negotiate, hold units or promise returns.
+- How natural the Arabic feels depends on the model. Judge it in the Test chat with your own key.
+
+## More than one brokerage
+Brokerages page: add one in a minute, copy persona, pacing, switches and models from an existing one, connect its WhatsApp number, import its catalog (one CSV with developer, project and unit on each row). Leads, catalog, documents and numbers are never shared between brokerages.

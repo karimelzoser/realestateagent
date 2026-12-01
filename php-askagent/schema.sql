@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS brokerages (
   chat_model VARCHAR(60) NOT NULL DEFAULT 'gpt-4o-mini',
   embedding_model VARCHAR(60) NOT NULL DEFAULT 'text-embedding-3-small',
   embedding_dims SMALLINT UNSIGNED NOT NULL DEFAULT 512,
+  action_modes TEXT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_token (api_token_hash)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -390,8 +391,27 @@ CREATE TABLE IF NOT EXISTS ai_runs (
   tokens_out INT UNSIGNED NOT NULL DEFAULT 0,
   latency_ms INT UNSIGNED NOT NULL DEFAULT 0,
   ok TINYINT(1) NOT NULL DEFAULT 1,
+  source VARCHAR(10) NOT NULL DEFAULT 'live',
+  detail MEDIUMTEXT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   KEY idx_b (brokerage_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Things the assistant wanted to do but the owner set to "ask first": replies, links, viewings.
+CREATE TABLE IF NOT EXISTS pending_actions (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  brokerage_id INT UNSIGNED NOT NULL,
+  conversation_id INT UNSIGNED NOT NULL,
+  lead_id INT UNSIGNED NOT NULL,
+  kind VARCHAR(30) NOT NULL,
+  payload MEDIUMTEXT NOT NULL,
+  status ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+  note VARCHAR(300) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  decided_at DATETIME NULL,
+  decided_by INT UNSIGNED NULL,
+  KEY idx_pa (brokerage_id, status, id),
+  FOREIGN KEY (brokerage_id) REFERENCES brokerages(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS system_events (

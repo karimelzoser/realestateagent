@@ -3,6 +3,7 @@ declare(strict_types=1);
 /**
  * Pipeline board, lead lists, dashboard numbers.
  */
+require_once __DIR__ . '/aicontrol.php';
 require_once __DIR__ . '/admin.php';
 
 function stage_board(int $bid): array {

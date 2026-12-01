@@ -59,6 +59,8 @@ function i18n_dict(): array {
         'templates' => ['en' => 'Templates', 'ar' => 'القوالب'],
         'settings' => ['en' => 'Settings', 'ar' => 'الإعدادات'],
         'diagnostics' => ['en' => 'Diagnostics', 'ar' => 'الفحص'],
+        'ai_control' => ['en' => 'AI control', 'ar' => 'تحكم الذكاء'],
+        'brokerages' => ['en' => 'Brokerages', 'ar' => 'الشركات'],
         'viewings' => ['en' => 'Viewings', 'ar' => 'المعاينات'],
         'switch_brokerage' => ['en' => 'Brokerage', 'ar' => 'الشركة'],
         'language' => ['en' => 'Language', 'ar' => 'اللغة'],

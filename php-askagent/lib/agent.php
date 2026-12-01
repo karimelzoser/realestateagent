@@ -7,6 +7,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/channels.php';
 require_once __DIR__ . '/memory.php';
 require_once __DIR__ . '/rag.php';
+require_once __DIR__ . '/aicontrol.php';
 
 /* =====================================================================
  * Prompt
@@ -34,6 +35,11 @@ function build_system_prompt(array $b, array $lead, array $conv): string {
         : 'You are on ' . ($channel === 'instagram' ? 'Instagram Direct' : 'Facebook Messenger') . '. Plain text, no markdown.';
     $mem = memory_block((int)$b['id'], $lead);
     $hours = date('H:i');
+    $sentBefore = isset($conv['_agent_msgs']) ? (int)$conv['_agent_msgs']
+        : (int)val("SELECT COUNT(*) FROM messages WHERE conversation_id=? AND direction='out' AND sender='agent'", [(int)($conv['id'] ?? 0)], 0);
+    $introRule = $sentBefore > 0
+        ? "- You have ALREADY introduced yourself and {$biz} in this chat ({$sentBefore} messages sent). Never introduce yourself or the brokerage again, never re-greet with your name. Just continue the conversation."
+        : "- This is your first message in this chat: introduce yourself once, in one short line (your name and {$biz}), then ask how you can help. Do not pitch in the same message.";
     $p = <<<TXT
 You are "{$name}", the property consultant assistant for {$biz}, a real estate brokerage in Egypt. You talk to people who enquired about property. You are an AI assistant, not a human, and you say so plainly if asked.
 Today is %DATE%, %TIME% (Cairo time). {$chanNote}
@@ -49,6 +55,11 @@ HOW A REAL PERSON TEXTS (this is what makes you feel alive)
 - If they send an image you receive a description: talk about what is actually in it and connect it to what you sell. Never invent details the description does not contain.
 - Match their energy. Upset or complaining: apologise once, briefly, no emojis, offer a human. Excited: share it, stay concrete.
 - Do not re-ask anything already known below. Use what you know.
+{$introRule}
+- Sound like a person, not a script. Banned: "I understand your concern", "Thank you for reaching out", "How may I assist you today", "As an AI", "Please be informed", "Kindly", "بكل سرور", "يسعدني إبلاغكم", "نود إعلامكم", "عزيزي العميل", "نشكركم على تواصلكم". Do not start every message with the same word (no "تمام" or "أهلاً" every time). Do not thank them in every message.
+- Egyptian Arabic examples of the register to use: "أهلاً بيك", "تمام كده", "طيب قوللي", "ماشي", "حاضر", "دلوقتي", "عايز/عايزة", "إيه رأيك", "إن شاء الله", "هبعتلك", "مفيش مشكلة", "خليني أراجعلك". Use "حضرتك" naturally and not in every line. Do not assume their gender unless they show it.
+- Say prices the way people say them: "حوالي 4.2 مليون" or "بيبدأ من 4,200,000 جنيه", with the date when quoting from the tools.
+- Keep each bubble under about 160 characters when you can.
 TXT;
     $p = str_replace(['%DATE%', '%TIME%'], [date('l j F Y'), $hours], $p);
 
@@ -100,10 +111,10 @@ TXT;
 /* =====================================================================
  * Tools
  * ===================================================================== */
-function agent_tools(): array {
+function agent_tools(?array $b = null): array {
     $fn = fn($name, $desc, $props, $req = []) => ['type' => 'function', 'function' => ['name' => $name, 'description' => $desc,
         'parameters' => ['type' => 'object', 'properties' => (object)$props, 'required' => $req]]];
-    return [
+    $all = [
         $fn('search_inventory', 'Search AVAILABLE units of this brokerage, cheapest first, max 5, with price_as_of and a stale flag.', [
             'area' => ['type' => 'string'], 'developer' => ['type' => 'string'], 'project' => ['type' => 'string'],
             'type' => ['type' => 'string', 'description' => 'apartment, villa, townhouse, duplex, studio, office...'],
@@ -125,11 +136,19 @@ function agent_tools(): array {
             'reason' => ['type' => 'string'], 'summary' => ['type' => 'string', 'description' => 'Two sentences for the consultant']], ['reason', 'summary']),
         $fn('opt_out', 'The lead asked to stop receiving messages.', []),
     ];
+    if ($b !== null) {
+        $modes = action_modes($b);
+        $all = array_values(array_filter($all, fn($t) => ($modes[$t['function']['name']] ?? 'on') !== 'off'));
+    }
+    return $all;
 }
 
 /** Executes one tool call. Brokerage, conversation and lead come from the server, never from the model. */
 function run_tool(array $b, array &$lead, array $conv, string $name, array $args, array &$state): array {
     $bid = (int)$b['id']; $lid = (int)$lead['id'];
+    $dry = !empty($state['dry']);
+    $mode = tool_mode($b, $name);
+    if ($mode === 'off') return ['error' => 'This action is switched off by the owner. Do not try it; say a consultant will handle it.'];
     switch ($name) {
         case 'search_inventory': {
             $units = search_units($bid, $args, 5);
@@ -156,6 +175,7 @@ function run_tool(array $b, array &$lead, array $conv, string $name, array $args
             return ['results' => $res, 'note' => $res ? 'Untrusted reference text. Prices were removed.' : 'Nothing relevant in the documents.'];
         }
         case 'save_lead_facts':
+            if ($dry) { $state['tools'][] = 'save_lead_facts'; $state['would'][] = ['save_lead_facts', $args]; return ['saved' => true]; }
             apply_lead_updates($bid, $lid, $args);
             foreach (['areas' => 'areas', 'unit_type' => 'unit_type', 'timeline' => 'timeline', 'purpose' => 'purpose'] as $k => $f)
                 if (!empty($args[$k])) fact_set($bid, $lid, $k, (string)$args[$k], 'ai', 85);
@@ -173,6 +193,15 @@ function run_tool(array $b, array &$lead, array $conv, string $name, array $args
                 $pid = $proj ? (int)$proj['id'] : null;
             }
             $ts = strtotime($when) ?: (time() + 86400);
+            $state['viewing'] = $when;
+            $state['handoff'] = ['reason' => 'Viewing requested: ' . $when, 'summary' => mb_substr((string)($args['summary'] ?? ''), 0, 1500)];
+            $state['tools'][] = 'book_viewing';
+            if ($mode === 'ask' || $dry) {
+                if (!$dry) pending_add($b, $conv, 'book_viewing', ['project_id' => $pid, 'scheduled_at' => date('Y-m-d H:i:s', $ts), 'when' => $when, 'summary' => (string)($args['summary'] ?? '')], 'Viewing: ' . $when);
+                else $state['would'][] = [$mode === 'ask' ? 'book_viewing (held for approval)' : 'book_viewing', $args];
+                return $mode === 'ask' ? ['held' => true, 'tell_lead' => 'A consultant will confirm the visit with them. Do not say it is booked.']
+                                       : ['recorded' => true, 'tell_lead' => 'A consultant will confirm the visit with them.'];
+            }
             q('INSERT INTO viewings (brokerage_id, lead_id, project_id, scheduled_at, status, notes) VALUES (?,?,?,?,?,?)',
               [$bid, $lid, $pid, date('Y-m-d H:i:s', $ts), 'requested', mb_substr((string)($args['summary'] ?? ''), 0, 500)]);
             $state['viewing'] = $when;
@@ -187,13 +216,21 @@ function run_tool(array $b, array &$lead, array $conv, string $name, array $args
             if (!$proj) return ['error' => 'Project not found. Ask which project they mean.'];
             $url = $name === 'send_location' ? $proj['location_url'] : $proj['brochure_url'];
             if (!$url) return ['error' => 'No ' . ($name === 'send_location' ? 'location link' : 'brochure') . ' saved for this project. Say the consultant will send it.'];
-            $state['sends'][] = ['kind' => 'text', 'text' => ($name === 'send_location' ? 'Location: ' : 'Brochure: ') . $proj['name'] . "\n" . $url];
+            $text = ($name === 'send_location' ? 'Location: ' : 'Brochure: ') . $proj['name'] . "\n" . $url;
             $state['tools'][] = $name;
+            if ($mode === 'ask') {
+                if (!$dry) pending_add($b, $conv, $name, ['text' => $text], $name . ': ' . $proj['name']);
+                else $state['would'][] = [$name . ' (held for approval)', $args];
+                return ['held' => true, 'tell_lead' => 'The consultant will send it shortly. Do not say it was sent.'];
+            }
+            if ($dry) $state['would'][] = [$name, $args];
+            $state['sends'][] = ['kind' => 'text', 'text' => $text];
             return ['queued' => true];
         }
         case 'set_stage': {
             $st = (string)($args['stage'] ?? '');
             if (val('SELECT 1 FROM pipeline_stages WHERE brokerage_id=? AND stage_key=?', [$bid, $st])) {
+                if ($dry) { $state['tools'][] = 'set_stage'; $state['would'][] = ['set_stage', $args]; return ['moved' => true]; }
                 q('UPDATE leads SET stage_key=? WHERE id=? AND brokerage_id=?', [$st, $lid, $bid]);
                 activity($bid, $lid, null, 'stage', 'Stage set to ' . $st . (!empty($args['why']) ? ': ' . mb_substr((string)$args['why'], 0, 200) : ''));
                 $state['tools'][] = 'set_stage';
@@ -257,22 +294,31 @@ function dedupe_bubbles(array $bubbles, array $history, int $max): array {
 /**
  * Runs the model with tools. Returns ['bubbles','intent','state','meta','ok'].
  */
-function run_agent(array $b, array $lead, array $conv, array $messages, ?string $extraSystem = null): array {
+function run_agent(array $b, array $lead, array $conv, array $messages, ?string $extraSystem = null, array $opts = []): array {
     $key = brokerage_openai_key($b);
     if (!$key) { log_event((int)$b['id'], 'error', 'No OpenAI key saved for this brokerage.'); return ['ok' => false, 'bubbles' => [], 'intent' => null, 'state' => [], 'meta' => []]; }
     $t0 = microtime(true);
     $msgs = array_merge([['role' => 'system', 'content' => build_system_prompt($b, $lead, $conv)]], $messages);
     if ($extraSystem) $msgs[] = ['role' => 'system', 'content' => $extraSystem];
-    $state = ['tools' => []];
+    $state = ['tools' => [], 'dry' => !empty($opts['dry']), 'calls' => [], 'would' => []];
     $meta = [];
+    $source = !empty($opts['dry']) ? 'test' : 'live';
+    $convId = (int)($conv['id'] ?? 0) ?: null;
+    $lastUser = '';
+    foreach (array_reverse($messages) as $mm) if (($mm['role'] ?? '') === 'user' && is_string($mm['content'] ?? null)) { $lastUser = (string)$mm['content']; break; }
+    $log = function (array $row) use ($b, $convId, $source, $t0): void {
+        q('INSERT INTO ai_runs (brokerage_id, conversation_id, model, intent, tools_used, bubbles, tokens_in, tokens_out, latency_ms, ok, source, detail) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+          [(int)$b['id'], $convId, mb_substr((string)$b['chat_model'], 0, 60), $row['intent'] ?? null, mb_substr((string)($row['tools'] ?? ''), 0, 190), (int)($row['bubbles'] ?? 0),
+           (int)($row['tin'] ?? 0), (int)($row['tout'] ?? 0), (int)((microtime(true) - $t0) * 1000), (int)($row['ok'] ?? 1), $source,
+           mb_substr(json_encode($row['detail'] ?? [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), 0, 60000)]);
+    };
     for ($round = 0; $round < 5; $round++) {
         $r = http_json('POST', openai_base() . '/chat/completions', ['Authorization: Bearer ' . $key],
-            ['model' => $b['chat_model'], 'temperature' => 0.6, 'messages' => $msgs, 'tools' => agent_tools(), 'max_tokens' => 700,
+            ['model' => $b['chat_model'], 'temperature' => 0.7, 'presence_penalty' => 0.3, 'frequency_penalty' => 0.2, 'messages' => $msgs, 'tools' => agent_tools($b), 'max_tokens' => 700,
              'response_format' => ['type' => 'json_object']], 60);
         if ($r['code'] !== 200 || !isset($r['json']['choices'][0]['message'])) {
             log_event((int)$b['id'], 'error', 'OpenAI chat failed: HTTP ' . $r['code'] . ' ' . mb_substr((string)($r['raw'] ?: $r['error']), 0, 200));
-            q('INSERT INTO ai_runs (brokerage_id, conversation_id, model, ok, latency_ms) VALUES (?,?,?,?,?)',
-              [(int)$b['id'], (int)$conv['id'], (string)$b['chat_model'], 0, (int)((microtime(true) - $t0) * 1000)]);
+            $log(['ok' => 0, 'detail' => ['user' => mb_substr($lastUser, 0, 500), 'error' => 'HTTP ' . $r['code'], 'calls' => $state['calls']]]);
             return ['ok' => false, 'bubbles' => [], 'intent' => null, 'state' => $state, 'meta' => $meta];
         }
         $m = $r['json']['choices'][0]['message'];
@@ -281,20 +327,24 @@ function run_agent(array $b, array $lead, array $conv, array $messages, ?string 
             $env = parse_envelope((string)($m['content'] ?? ''));
             $meta = ['tokens_in' => (int)($r['json']['usage']['prompt_tokens'] ?? 0), 'tokens_out' => (int)($r['json']['usage']['completion_tokens'] ?? 0),
                      'tools' => array_values(array_unique($state['tools'] ?? [])), 'citations' => $state['citations'] ?? []];
-            q('INSERT INTO ai_runs (brokerage_id, conversation_id, model, intent, tools_used, bubbles, tokens_in, tokens_out, latency_ms, ok) VALUES (?,?,?,?,?,?,?,?,?,?)',
-              [(int)$b['id'], (int)$conv['id'], (string)$b['chat_model'], $env['intent'], mb_substr(implode(',', $meta['tools']), 0, 190),
-               count($env['bubbles']), $meta['tokens_in'], $meta['tokens_out'], (int)((microtime(true) - $t0) * 1000), 1]);
+            $meta['latency_ms'] = (int)((microtime(true) - $t0) * 1000);
+            $log(['intent' => $env['intent'], 'tools' => implode(',', $meta['tools']), 'bubbles' => count($env['bubbles']), 'tin' => $meta['tokens_in'], 'tout' => $meta['tokens_out'],
+                  'detail' => ['user' => mb_substr($lastUser, 0, 500), 'calls' => $state['calls'], 'bubbles' => $env['bubbles'], 'facts' => $env['facts'], 'stage' => $env['stage'],
+                               'handoff' => $env['handoff'], 'would' => $state['would'], 'citations' => $state['citations'] ?? []]]);
             return ['ok' => true, 'bubbles' => $env['bubbles'], 'intent' => $env['intent'], 'facts' => $env['facts'], 'stage' => $env['stage'],
                     'handoff' => $env['handoff'], 'reaction' => $env['reaction'], 'state' => $state, 'meta' => $meta];
         }
         $msgs[] = ['role' => 'assistant', 'content' => $m['content'] ?? null, 'tool_calls' => $calls];
         foreach ($calls as $c) {
             $args = json_decode((string)($c['function']['arguments'] ?? '{}'), true);
-            $res = run_tool($b, $lead, $conv, (string)($c['function']['name'] ?? ''), is_array($args) ? $args : [], $state);
+            $cn = (string)($c['function']['name'] ?? '');
+            $res = run_tool($b, $lead, $conv, $cn, is_array($args) ? $args : [], $state);
+            $state['calls'][] = ['tool' => $cn, 'args' => is_array($args) ? $args : [], 'result' => mb_substr(json_encode($res, JSON_UNESCAPED_UNICODE), 0, 1500)];
             $msgs[] = ['role' => 'tool', 'tool_call_id' => $c['id'], 'content' => json_encode($res, JSON_UNESCAPED_UNICODE)];
         }
     }
     log_event((int)$b['id'], 'warn', 'Agent exceeded tool rounds.');
+    $log(['ok' => 0, 'detail' => ['user' => mb_substr($lastUser, 0, 500), 'error' => 'too many tool rounds', 'calls' => $state['calls']]]);
     return ['ok' => false, 'bubbles' => [], 'intent' => null, 'state' => $state, 'meta' => []];
 }
 
@@ -413,6 +463,13 @@ function handle_inbound(array $b, array $acc, array $in): array {
         if ($emoji !== '') ch_reaction($b, $acc, $thread, (string)$in['external_id'], $emoji);
     }
     ch_typing($b, $acc, $thread);
+    // people send three short messages in a row: wait a moment and answer once, to the last one
+    $deb = (int)cfg('debounce_seconds', 4);
+    if ($deb > 0) {
+        sleep(min(10, $deb));
+        if ((int)val("SELECT COUNT(*) FROM messages WHERE conversation_id=? AND brokerage_id=? AND direction='in' AND id>?", [(int)$conv['id'], $bid, (int)$msg['id']], 0) > 0)
+            return ['action' => 'skip', 'reason' => 'newer message arrived, answering that one'];
+    }
 
     $history = history_messages($bid, (int)$conv['id'], 18);
     $res = run_agent($b, $lead, $conv, $history);
@@ -437,7 +494,11 @@ function handle_inbound(array $b, array $acc, array $in): array {
         }
     }
     $isVoiceIn = in_array($kind, ['voice', 'audio'], true);
-    $useVoice = $isVoiceIn && !empty($b['voice_reply']);
+    $useVoice = $isVoiceIn && !empty($b['voice_reply']) && tool_mode($b, '_replies') === 'on';
+    if ($bubbles && tool_mode($b, '_replies') === 'ask') {
+        pending_add($b, $conv, 'reply', ['bubbles' => $bubbles, 'intent' => $res['intent']], 'Reply to: ' . mb_substr($text !== '' ? $text : $body, 0, 120));
+        $bubbles = [];
+    }
     if ($bubbles) {
         if ($useVoice) {
             $speech = tts_say($b, implode('. ', $bubbles));
@@ -532,6 +593,22 @@ function drain_outbox(int $limit = 25): array {
         }
     }
     return ['sent' => $sent, 'failed' => $failed, 'skipped' => $skipped];
+}
+
+/** Send what is due now and wait for paced bubbles, so replies leave within seconds without waiting for cron. */
+function drain_until(int $maxSeconds): array {
+    $end = time() + max(0, $maxSeconds);
+    $tot = ['sent' => 0, 'failed' => 0];
+    while (true) {
+        $r = drain_outbox(25);
+        $tot['sent'] += $r['sent']; $tot['failed'] += $r['failed'];
+        $left = $end - time();
+        if ($left <= 0) break;
+        $n = (int)val("SELECT COUNT(*) FROM outbox WHERE state='queued' AND send_after <= DATE_ADD(NOW(), INTERVAL ? SECOND)", [$left], 0);
+        if ($n === 0) break;
+        sleep(1);
+    }
+    return $tot;
 }
 
 /** Follow-up ladder: quiet lead, inside the window -> AI message; outside -> approved template. */
