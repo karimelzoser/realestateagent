@@ -244,6 +244,11 @@ if ($ran) {
                 q("INSERT INTO schema_info (k, v) VALUES ('version', ?) ON DUPLICATE KEY UPDATE v=VALUES(v)", [ASK_VERSION]);
                 step('Schema version set to ' . ASK_VERSION, true, schema_version());
             } catch (Throwable $e) { step('Schema version set to ' . ASK_VERSION, false, $e->getMessage()); }
+            /* 12. Mountain View iCity starter data (catalog, plans, knowledge, client list as leads). Sends nothing. */
+            try {
+                require_once ASK_ROOT . '/lib/mountainview.php';
+                foreach (mv_seed_all() as [$n, $ok, $d]) step($n, $ok, $d);
+            } catch (Throwable $e) { step('Mountain View data', false, $e->getMessage()); }
         }
     } catch (Throwable $e) {
         step('Upgrade stopped', false, $e->getMessage());
@@ -276,7 +281,7 @@ code{background:#f2f4f7;padding:1px 5px;border-radius:5px}
   <form method="post">
     <label style="font-size:13.5px;font-weight:600">Key from the config file</label>
     <input type="password" name="key" autocomplete="off" placeholder="setup_key or cron_key">
-    <button type="submit">Upgrade now</button>
+    <button type="submit">Upgrade and load Mountain View data</button>
   </form>
   <p class="muted" style="margin-top:12px">Did you export the database in phpMyAdmin first? Do that before pressing the button.</p>
 <?php else: ?>
