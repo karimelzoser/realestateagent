@@ -762,6 +762,42 @@ $tbls = array_column(dbq('SHOW TABLES'), 'Tables_in_ask');
 ok('upgrade re-adds first_reply_secs, intake_auto_contact and the eval tables', in_array('first_reply_secs', $colsL, true) && in_array('intake_auto_contact', $colsB, true) && in_array('eval_runs', $tbls, true) && in_array('eval_results', $tbls, true), $up['code'] . ' ' . substr(strip_tags($up['body']), 0, 200));
 
 /* ================================================================== */
+section('v3.4 S1: backups and alerts');
+$bk0 = $c->get("$APP/admin/backups.php");
+ok('backups page renders for the owner', $bk0['code'] === 200 && strpos($bk0['body'], 'Back up now') !== false);
+admin_post($c, 'backups.php', [], 'backups.php');
+$bk1 = $c->get("$APP/admin/backups.php");
+preg_match('/href="\?file=(ask-backup-[0-9-]+\.sql\.gz)"/', $bk1['body'], $bm);
+ok('Back up now creates a listed backup file', !empty($bm[1]), substr(strip_tags($bk1['body']), 0, 300));
+$dl = $c->get("$APP/admin/backups.php?file=" . urlencode($bm[1] ?? 'x'));
+$sql = (string)@gzdecode($dl['body']);
+ok('the backup downloads as valid gzip SQL with schema and data', strpos($sql, 'CREATE TABLE `leads`') !== false && strpos($sql, 'INSERT INTO `leads`') !== false && strpos($sql, '201000000063') !== false, (string)strlen($sql));
+$bad = $c->get("$APP/admin/backups.php?file=" . urlencode('../../etc/passwd'));
+ok('backup download refuses path tricks', $bad['code'] === 404);
+file_put_contents('/tmp/restore_test.sql', $sql);
+$ms = 'mysql -h127.0.0.1 -P3399 -uroot ';
+shell_exec($ms . '-e "drop database if exists ask_restore; create database ask_restore character set utf8mb4" 2>&1');
+shell_exec($ms . 'ask_restore < /tmp/restore_test.sql 2>&1');
+$nOrig = $cnt('SELECT COUNT(*) n FROM leads');
+$nRest = (int)trim((string)shell_exec($ms . '-N -e "select count(*) from ask_restore.leads" 2>&1'));
+ok('restoring the backup into a scratch database gives the same lead count', $nOrig > 0 && $nRest === $nOrig, "$nOrig vs $nRest");
+shell_exec($ms . '-e "drop database ask_restore" 2>&1');
+ok('data survives: a restored lead matches', trim((string)shell_exec($ms . '-N -e "select count(*) from ask.leads where phone=\'201000000063\'" 2>&1')) === '1');
+dbq("DELETE FROM system_events WHERE level='alert'");
+dbq('DELETE FROM ai_runs WHERE brokerage_id=?', [$BIDA]);
+for ($i = 0; $i < 4; $i++) dbq("INSERT INTO ai_runs (brokerage_id, model, ok, source, created_at) VALUES (?, 'm', 0, 'live', ?)", [$BIDA, (new DateTime('now', new DateTimeZone('Africa/Cairo')))->format('Y-m-d H:i:s')]);
+dbq("DELETE FROM rate_hits WHERE bucket LIKE 'cron%'"); $cr0 = cron($c);
+$al = $cnt("SELECT COUNT(*) n FROM system_events WHERE level='alert' AND message LIKE '[alert:ai_failing]%'");
+ok('failing AI answers raise an alert', $al === 1, $al . ' ' . $cr0['code'] . ' ' . substr($cr0['body'], 0, 300));
+dbq("DELETE FROM rate_hits WHERE bucket LIKE 'cron%'"); cron($c);
+ok('the same alert is not repeated within 6 hours', $cnt("SELECT COUNT(*) n FROM system_events WHERE level='alert' AND message LIKE '[alert:ai_failing]%'") === 1);
+dbq("INSERT INTO outbox (brokerage_id, conversation_id, lead_id, channel, kind, payload, state, send_after) SELECT ?, id, lead_id, 'whatsapp', 'text', '{}', 'queued', DATE_SUB(NOW(), INTERVAL 30 MINUTE) FROM conversations WHERE brokerage_id=? LIMIT 1", [$BIDA, $BIDA]);
+dbq("DELETE FROM rate_hits WHERE bucket LIKE 'cron%'"); $cr = cron($c);
+ok('a send queue stuck over 10 minutes raises an alert', $cnt("SELECT COUNT(*) n FROM system_events WHERE level='alert' AND message LIKE '[alert:stuck_queue]%'") >= 1);
+ok('the alerts show on the backups page', strpos($c->get("$APP/admin/backups.php")['body'], 'AI answers failed') !== false);
+dbq("DELETE FROM outbox WHERE payload='{}'");
+
+/* ================================================================== */
 echo "\n----------------------------------------\n";
 echo "passed: $pass   failed: $fail\n";
 if ($fail) { echo "failed checks:\n"; foreach ($failed as $f) echo " - $f\n"; exit(1); }

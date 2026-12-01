@@ -92,6 +92,7 @@ ui_head(t('diagnostics'), ['subtitle' => $b ? $b['name'] : '']);
       <div><label class="muted" style="font-size:12px">Meta webhook URL</label><div class="code"><?= h($webhook) ?></div></div>
       <div><label class="muted" style="font-size:12px">Cron (every minute)</label>
         <div class="code">curl -s -X POST -H "X-Cron-Key: YOUR_CRON_KEY" "<?= h(dirname($webhook)) ?>/api/index.php?r=cron"</div></div>
+      <p><a class="btn btn-sm" href="backups.php">Backups and alerts</a></p>
       <p class="hint muted">Hostinger: hPanel › Advanced › Cron Jobs, or import <b>workflows/ask-scheduler.json</b> into n8n.</p>
     </div>
   </div>

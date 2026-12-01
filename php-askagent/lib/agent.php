@@ -10,6 +10,7 @@ require_once __DIR__ . '/rag.php';
 require_once __DIR__ . '/aicontrol.php';
 require_once __DIR__ . '/models.php';
 require_once __DIR__ . '/intake.php';
+require_once __DIR__ . '/backup.php';
 
 /* =====================================================================
  * Prompt
@@ -675,7 +676,10 @@ function run_followups(array $b): array {
 function cron_all(): array {
     $report = [];
     foreach (rows('SELECT * FROM brokerages WHERE active=1') as $b) {
-        $report[$b['name']] = ['outbox' => drain_outbox(30), 'followups' => run_followups($b)];
+        $al = alerts_check($b); // before draining, so a stuck queue is seen as it was
+        $report[$b['name']] = ['outbox' => drain_outbox(30), 'followups' => run_followups($b), 'alerts' => $al];
     }
+    $bk = backup_if_due();
+    if ($bk) $report['_backup'] = $bk;
     return $report;
 }

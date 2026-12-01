@@ -14,6 +14,7 @@ How the clock works:
 
 ## Shipped
 - 3.1 to 3.2: AI control page (what it may do, test chat, runs, approvals), per-job models, webhook live send, one-file catalog import, brokerage copy.
+- 3.3.1: in-app daily database backups (7 kept, download, restore steps) and alerts (stuck queue, failed sends, AI failing, token cap, failed backup; optional email).
 - 3.3: lead intake (webhook, Google Sheets script, CSV), 60-second metric on the dashboard, ~110-question Egyptian Arabic eval with a runner per model.
 
 ## Next

@@ -46,3 +46,6 @@ Automatic first contact is off by default. Settings > Lead intake lists what mus
 
 ## Eval (Admin > AI control > Eval)
 About 110 Egyptian Arabic questions in `eval/questions.json` (prices, payment plans, knowledge, unknown projects, forbidden asks, handoff, opt-out, injection, Arabizi, English, upset, follow-ups). Each answer is scored for grounding, refusal and dialect by fixed rules, plus an optional judge model for naturalness. Run it from the page or `php eval/run.php --brokerage=1 --model=MODEL [--judge=MODEL]`, once per model, and compare runs. It costs one model call per question. The rules were checked against a mock, not real model output.
+
+## Backups and alerts (3.3.1)
+Admin > Diagnostics > Backups and alerts (owner only). The scheduler makes a gzip SQL backup about daily and keeps 7 outside the web folder; "Back up now" and download are on that page. Restore by importing the file in phpMyAdmin. Media files are not included. Alerts are raised by the scheduler at most once per 6 hours per kind and shown on the same page. Add `'alert_email' => 'you@example.com'` and optionally `'daily_token_cap' => 2000000` to the config file; email uses the host's mail function and is untested on Hostinger.
